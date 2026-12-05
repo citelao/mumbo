@@ -16,6 +16,9 @@ export const SdkUser = z.strictObject({
   self_deaf: z.boolean(),
   priority_speaker: z.boolean(),
   recording: z.boolean(),
+  comment: z.string().nullable(),
+  // Bytes, which serde sends as an array of numbers.
+  comment_hash: z.array(z.number().int().min(0).max(255)).nullable(),
 
   is_me: z.boolean(),
   is_speaking: z.boolean(),

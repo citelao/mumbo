@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use mumbo_sdk::state::MumbleEvent;
 use mumbo_sdk as proto;
-use mumbo_sdk::client::{Connection, ConnectionOptions, SelfMuteStatus};
+use mumbo_sdk::client::{Connection, ConnectionOptions, SelfDeafStatus, SelfMuteStatus};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_log::fern::colors::ColoredLevelConfig;
@@ -305,9 +305,49 @@ fn send_user_message(state: tauri::State<'_, AppState>, message: String, session
 }
 
 #[tauri::command]
-fn set_self_mute(state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
+fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_mute(muted).map_err(|e| e.to_string())
+        connection.client.set_self_mute(muted).map_err(|e| e.to_string())?;
+
+        // Manually emit a session-changed event to notify listeners of the mute status change.
+        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+        Ok(())
+    } else {
+        Err("No active connection".into())
+    }
+}
+
+/// State about our self, done in 1 go to reduce calls & remain internally-consistent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+struct SelfState {
+    mute: SelfMuteStatus,
+    deaf: SelfDeafStatus,
+}
+
+fn self_state(client: &proto::client::MumbleClient) -> SelfState {
+    SelfState {
+        mute: client.self_mute_status(),
+        deaf: client.self_deaf_status(),
+    }
+}
+
+#[tauri::command]
+fn get_self_state(state: tauri::State<'_, AppState>) -> Result<SelfState, String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        Ok(self_state(&connection.client))
+    } else {
+        Err("No active connection".into())
+    }
+}
+
+#[tauri::command]
+fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())?;
+
+        // Manually emit a session-changed event to notify listeners of the deaf status change.
+        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+        Ok(())
     } else {
         Err("No active connection".into())
     }
@@ -528,6 +568,7 @@ async fn connect_internal(
         port: Some(port),
         password: Some(password),
         username: Some(name),
+        client_release: Some(format!("mumbo {}", env!("CARGO_PKG_VERSION"))),
     })
     .await
     .map_err(|e| Error::other(format!("Failed to connect: {}", describe_connect_error(&e))))?;
@@ -731,6 +772,8 @@ pub fn run() {
             send_channel_image,
             send_user_message,
             set_self_mute,
+            get_self_state,
+            set_self_deaf,
             set_channel,
             set_volume_adjustment,
             disconnect
@@ -767,6 +810,107 @@ mod tests {
     /// once would kick each other. Tests using it take turns.
     static DEV_SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+    /// Joins the dev server as a fresh user, for tests of our own state.
+    async fn join_dev_server(test: &str) -> Connection {
+        proto::client::connect(ConnectionOptions {
+            server: "localhost".into(),
+            port: Some(64738),
+            password: Some("test".into()),
+            username: Some(format!("mumbo-e2e-{test}-{}", std::process::id())),
+            ..Default::default()
+        })
+        .await
+        .expect("connecting to the dev server")
+    }
+
+    /// Waits until `self_state` shows `expected`, i.e. the server confirmed it.
+    async fn until_self_state(connection: &mut Connection, expected: SelfState) {
+        let reached = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while self_state(&connection.client) != expected {
+                connection.events.recv().await.expect("still connected");
+            }
+        })
+        .await;
+        assert!(
+            reached.is_ok(),
+            "expected {expected:?}, still {:?}",
+            self_state(&connection.client)
+        );
+    }
+
+    fn state(mute: SelfMuteStatus, deaf: SelfDeafStatus) -> SelfState {
+        SelfState { mute, deaf }
+    }
+
+    /// Needs the dev server from dev/mumble-server (`npm run mumble:up`).
+    /// Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn self_state_is_pending_until_the_server_confirms_deafen_and_unmute() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("self-deafen").await;
+        assert_eq!(self_state(&me.client), state(Unmuted, Undeafened));
+
+        // Deafening mutes too, at once, before the server confirms either.
+        me.client.set_self_deaf(true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Deafening));
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        // Unmuting undeafens too.
+        me.client.set_self_mute(false).unwrap();
+        assert_eq!(self_state(&me.client), state(Unmuting, Undeafening));
+        until_self_state(&mut me, state(Unmuted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Needs the dev server from dev/mumble-server (`npm run mumble:up`).
+    /// Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn undeafening_returns_to_the_mute_from_before() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("self-undeafen").await;
+        me.client.set_self_mute(true).unwrap();
+        me.client.set_self_deaf(true).unwrap();
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        me.client.set_self_deaf(false).unwrap();
+        assert_eq!(self_state(&me.client), state(Muted, Undeafening));
+        until_self_state(&mut me, state(Muted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Murmur silently drops our state changes past a burst of about 5, so
+    /// thrashing can leave the server behind. What we show must still be the
+    /// last thing the user asked for. Needs the dev server from
+    /// dev/mumble-server (`npm run mumble:up`).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn thrashing_mute_still_shows_the_last_request() {
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("thrash").await;
+
+        for i in 0..11 {
+            me.client.set_self_mute(i % 2 == 0).unwrap();
+        }
+
+        // The last request was to mute. Give the server time to answer (or not).
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while me.events.recv().await.is_some() {}
+        })
+        .await;
+        let shown = self_state(&me.client).mute;
+        assert!(
+            matches!(shown, SelfMuteStatus::Muted | SelfMuteStatus::Muting),
+            "shown as {shown:?}"
+        );
+        me.client.disconnect();
+    }
+
     /// Needs the dev server from dev/mumble-server (`npm run mumble:up`), on
     /// localhost:64738 with password "test". Run with `cargo test -- --ignored`.
     #[tokio::test(flavor = "multi_thread")]
@@ -779,6 +923,7 @@ mod tests {
                 port: Some(64738),
                 password: Some("test".into()),
                 username: Some(format!("mumbo-e2e-removed-{}", std::process::id())),
+                ..Default::default()
             })
         };
         let Connection { client, debug, audio, events } = connect().await.expect("connecting the first time");
@@ -831,6 +976,7 @@ mod tests {
             port: Some(port),
             password: None,
             username: Some("mumbo-test".into()),
+            ..Default::default()
         })
         .await
         .err()

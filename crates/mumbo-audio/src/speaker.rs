@@ -472,6 +472,7 @@ mod tests {
                 // Unique names, even across tests running at once: a duplicate
                 // name kicks the earlier session.
                 username: Some(format!("mumbo-e2e-{test}-{role}-{}", std::process::id())),
+                ..Default::default()
             })
         };
         let listener = connect("listener").await.expect("connecting the listener");

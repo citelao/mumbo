@@ -36,6 +36,7 @@ pub async fn connect_with_retry(name: String) -> Connection {
             port: Some(env_or("MUMBLE_PORT", 64738)),
             password: Some(env_or("MUMBLE_PASSWORD", "test".to_string())),
             username: Some(name.clone()),
+            ..Default::default()
         };
         match connect(options).await {
             Ok(c) => return c,

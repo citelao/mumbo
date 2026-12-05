@@ -8,6 +8,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { MainPage } from "./MainPage";
 import { emptyProtocolLog } from "../ProtocolViewer";
 import type { Channel } from "../invoke/mumbleState";
+import type { SelfState } from "../invoke";
 // Real serde output; a Rust test asserts this file matches what Rust emits.
 import sdkUsers from "../../fixtures/mumbo-sdk/users.json";
 import channels from "../../fixtures/mumbo-sdk/channels.json";
@@ -29,12 +30,12 @@ const mockInvoke = vi.mocked(invoke);
 const mockListen = vi.mocked(listen);
 
 /** What the fake Rust side currently holds. */
-let backend: { users: unknown[]; channels: unknown[]; chat: unknown[] };
+let backend: { users: unknown[]; channels: unknown[]; chat: unknown[]; self: SelfState };
 let sessionChanged: (() => void) | undefined;
 let unlisten: Mock<() => void>;
 
 beforeEach(() => {
-    backend = { users: [], channels, chat: [] };
+    backend = { users: [], channels, chat: [], self: { mute: "Unmuted", deaf: "Undeafened" } };
     menu.popup.mockReset();
     menu.items = [];
     mockInvoke.mockReset();
@@ -43,6 +44,7 @@ beforeEach(() => {
             case "get_users": return backend.users;
             case "get_channels": return backend.channels;
             case "get_chat_messages": return backend.chat;
+            case "get_self_state": return backend.self;
             case "set_volume_adjustment": return undefined;
             default: throw new Error(`unexpected command ${command}`);
         }
@@ -88,8 +90,9 @@ function renderMainPage(
     onSetSelfMute: (muted: boolean) => void = () => {},
     onSetChannel: (channel: Channel) => void = () => {},
     onSendUserMessage: (message: string, session: number[]) => void = () => {},
+    onSetSelfDeaf: (deafened: boolean) => void = () => {},
 ) {
-    return render(<MainPage protocolLog={emptyProtocolLog} onClearProtocolLog={() => {}} onSendMessage={async () => {}} onSendImage={async () => {}} onSetSelfMute={onSetSelfMute} onDisconnect={onDisconnect} onSetChannel={onSetChannel} onSendUserMessage={onSendUserMessage} />);
+    return render(<MainPage protocolLog={emptyProtocolLog} onClearProtocolLog={() => {}} onSendMessage={async () => {}} onSendImage={async () => {}} onSetSelfMute={onSetSelfMute} onSetSelfDeaf={onSetSelfDeaf} onDisconnect={onDisconnect} onSetChannel={onSetChannel} onSendUserMessage={onSendUserMessage} />);
 }
 
 describe("MainPage", () => {
@@ -220,21 +223,40 @@ describe("MainPage", () => {
         expect(line.textContent).not.toContain(" to ");
     });
 
-    it("shows muted and deafened users", async () => {
+    it("shows muted and deafened users, without muted for the deafened", async () => {
         backend.users = [
             { ...alice, self_mute: true, self_deaf: false },
             { ...alice, session: 8, name: "Bob", self_mute: false, mute: true, deaf: true },
             { ...alice, session: 9, name: "Carol", self_mute: false },
+            // The SDK reports deafened users as muted too.
+            { ...alice, session: 10, name: "Dave", self_mute: true, self_deaf: true },
         ];
 
         renderMainPage();
 
-        await screen.findByText(/Carol/);
+        await screen.findByText(/Dave/);
         expect(userLines()).toEqual([
             expect.stringMatching(/^◯ Alice\s+muted$/),
-            expect.stringMatching(/^◯ Bob\s+muted deafened$/),
+            expect.stringMatching(/^◯ Bob\s+deafened$/),
             expect.stringMatching(/^◯ Carol$/),
+            expect.stringMatching(/^◯ Dave\s+deafened$/),
         ]);
+    });
+
+    // Our own line shows what we asked for, before the server confirms it.
+    it.each<[string, SelfState, { self_mute: boolean; self_deaf: boolean }, RegExp]>([
+        ["muting", { mute: "Muting", deaf: "Undeafened" }, { self_mute: false, self_deaf: false }, /^◯ Alice\s+muted$/],
+        ["unmuting", { mute: "Unmuting", deaf: "Undeafened" }, { self_mute: true, self_deaf: false }, /^◯ Alice$/],
+        ["deafening", { mute: "Muting", deaf: "Deafening" }, { self_mute: false, self_deaf: false }, /^◯ Alice\s+deafened$/],
+        ["undeafening to unmuted", { mute: "Unmuting", deaf: "Undeafening" }, { self_mute: true, self_deaf: true }, /^◯ Alice$/],
+        ["undeafening to muted", { mute: "Muted", deaf: "Undeafening" }, { self_mute: true, self_deaf: true }, /^◯ Alice\s+muted$/],
+    ])("shows our own line while %s", async (_name, self, serverSays, line) => {
+        backend.users = [{ ...alice, is_me: true, ...serverSays }];
+        backend.self = self;
+
+        renderMainPage();
+
+        await vi.waitFor(() => expect(userLines()).toEqual([expect.stringMatching(line)]));
     });
 
     it("stops listening when it goes away", async () => {
@@ -246,15 +268,91 @@ describe("MainPage", () => {
         await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
     });
 
+    /** Sets what Rust reports for our own mute and deafen, and tells the page. */
+    async function selfStateBecomes(self: SelfState) {
+        await vi.waitFor(() => expect(sessionChanged).toBeDefined());
+        backend.self = self;
+        act(() => sessionChanged!());
+    }
+
     it("toggles self mute", async () => {
         const onSetSelfMute = vi.fn();
         renderMainPage(() => {}, onSetSelfMute);
 
-        await userEvent.click(screen.getByRole("button", { name: "Mute" }));
+        await userEvent.click(await screen.findByRole("button", { name: "Mute" }));
         expect(onSetSelfMute).toHaveBeenLastCalledWith(true);
+        await selfStateBecomes({ mute: "Muting", deaf: "Undeafened" });
 
-        await userEvent.click(screen.getByRole("button", { name: "Unmute" }));
+        await userEvent.click(await screen.findByRole("button", { name: "Unmute" }));
         expect(onSetSelfMute).toHaveBeenLastCalledWith(false);
+    });
+
+    it("toggles self deafen", async () => {
+        const onSetSelfDeaf = vi.fn();
+        renderMainPage(() => {}, () => {}, () => {}, () => {}, onSetSelfDeaf);
+
+        await userEvent.click(await screen.findByRole("button", { name: "Deafen" }));
+        expect(onSetSelfDeaf).toHaveBeenLastCalledWith(true);
+        await selfStateBecomes({ mute: "Muting", deaf: "Deafening" });
+
+        await userEvent.click(await screen.findByRole("button", { name: "Undeafen" }));
+        expect(onSetSelfDeaf).toHaveBeenLastCalledWith(false);
+    });
+
+    // Buttons show what we asked for, even before the server confirms it.
+    it.each<[SelfState, string, string]>([
+        [{ mute: "Unmuted", deaf: "Undeafened" }, "Mute", "Deafen"],
+        [{ mute: "Muting", deaf: "Undeafened" }, "Unmute", "Deafen"],
+        [{ mute: "Muted", deaf: "Undeafened" }, "Unmute", "Deafen"],
+        [{ mute: "Unmuting", deaf: "Undeafened" }, "Mute", "Deafen"],
+        // Deafening mutes too.
+        [{ mute: "Muting", deaf: "Deafening" }, "Unmute", "Undeafen"],
+        [{ mute: "Muted", deaf: "Deafened" }, "Unmute", "Undeafen"],
+        // Unmuting while deafened undeafens too.
+        [{ mute: "Unmuting", deaf: "Undeafening" }, "Mute", "Deafen"],
+        // Undeafening returns to the mute from before deafening.
+        [{ mute: "Muted", deaf: "Undeafening" }, "Unmute", "Deafen"],
+        [{ mute: "Unmuting", deaf: "Undeafening" }, "Mute", "Deafen"],
+    ])("for %o, offers to %s and %s", async (self, muteButton, deafButton) => {
+        backend.self = self;
+
+        renderMainPage();
+
+        expect(await screen.findByRole("button", { name: muteButton })).toBeTruthy();
+        expect(screen.getByRole("button", { name: deafButton })).toBeTruthy();
+    });
+
+    // Each session change starts a refresh. Thrashing the mute button starts
+    // many at once, and one that started earlier must not finish last and
+    // show its older state.
+    it("shows the latest self state when refreshes finish out of order", async () => {
+        const answer = mockInvoke.getMockImplementation()!;
+        let releaseStale!: () => void;
+        const staleHeld = new Promise<void>((resolve) => { releaseStale = resolve; });
+        let calls = 0;
+        mockInvoke.mockImplementation(async (command, args) => {
+            if (command === "get_self_state") {
+                calls++;
+                // Snapshot now, as Rust would, then hold the first answer back.
+                const self = backend.self;
+                if (calls === 1) await staleHeld;
+                return self;
+            }
+            return answer(command, args);
+        });
+        renderMainPage();
+
+        // The first refresh read "Unmuted" and is still in flight when we mute.
+        await vi.waitFor(() => expect(calls).toBe(1));
+        await selfStateBecomes({ mute: "Muting", deaf: "Undeafened" });
+        // Let any newer refresh finish first, so the stale one lands last.
+        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+        await act(async () => releaseStale());
+
+        // Once things settle, we're muted: the stale "Unmuted" answer must not win.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(screen.getByRole("button", { name: "Unmute" })).toBeTruthy();
     });
 
     it("disconnects when asked", async () => {
