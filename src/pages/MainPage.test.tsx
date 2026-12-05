@@ -243,6 +243,22 @@ describe("MainPage", () => {
         ]);
     });
 
+    // Our own line shows what we asked for, before the server confirms it.
+    it.each<[string, SelfState, { self_mute: boolean; self_deaf: boolean }, RegExp]>([
+        ["muting", { mute: "Muting", deaf: "Undeafened" }, { self_mute: false, self_deaf: false }, /^◯ Alice\s+muted$/],
+        ["unmuting", { mute: "Unmuting", deaf: "Undeafened" }, { self_mute: true, self_deaf: false }, /^◯ Alice$/],
+        ["deafening", { mute: "Muting", deaf: "Deafening" }, { self_mute: false, self_deaf: false }, /^◯ Alice\s+deafened$/],
+        ["undeafening to unmuted", { mute: "Unmuting", deaf: "Undeafening" }, { self_mute: true, self_deaf: true }, /^◯ Alice$/],
+        ["undeafening to muted", { mute: "Muted", deaf: "Undeafening" }, { self_mute: true, self_deaf: true }, /^◯ Alice\s+muted$/],
+    ])("shows our own line while %s", async (_name, self, serverSays, line) => {
+        backend.users = [{ ...alice, is_me: true, ...serverSays }];
+        backend.self = self;
+
+        renderMainPage();
+
+        await vi.waitFor(() => expect(userLines()).toEqual([expect.stringMatching(line)]));
+    });
+
     it("stops listening when it goes away", async () => {
         const { unmount } = renderMainPage();
         await vi.waitFor(() => expect(mockListen).toHaveBeenCalled());
