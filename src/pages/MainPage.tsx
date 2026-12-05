@@ -190,21 +190,28 @@ export function MainPage(props: MainPageProps) {
         void menu.popup(new LogicalPosition(event.clientX, event.clientY));
     };
 
-    const renderUser = (user: User) => (
-        <li key={user.session}
-            onContextMenu={(e) => onUserContextMenu(user, e)}
-            onDoubleClick={() => onSendUserMessage(`Hello ${user.name}!`, [user.session])}
-            className={[styles["user"], user.is_me ? styles["me"] : ""].join(" ")}>
-            <span>
-                {user.is_speaking ? "● " : "◯ "}
-                {user.name}
-            </span>
-            <span>
-                {user.self_mute || user.mute ? " muted" : ""}
-                {user.self_deaf || user.deaf ? " deafened" : ""}
-            </span>
-        </li>
-    );
+    const renderUser = (user: User) => {
+        const deafened = user.self_deaf || user.deaf;
+        const muted = user.self_mute || user.mute;
+        const deafened_text = deafened ? " deafened" : "";
+        const muted_text = (muted && !deafened) ? " muted" : "";
+
+        return (
+            <li key={user.session}
+                onContextMenu={(e) => onUserContextMenu(user, e)}
+                onDoubleClick={() => onSendUserMessage(`Hello ${user.name}!`, [user.session])}
+                className={[styles["user"], user.is_me ? styles["me"] : ""].join(" ")}>
+                <span>
+                    {user.is_speaking ? "● " : "◯ "}
+                    {user.name}
+                </span>
+                <span>
+                    {muted_text}
+                    {deafened_text}
+                </span>
+            </li>
+        );
+    }
 
     const onChannelContextMenu = async (
         channel: MumbleChannel,
