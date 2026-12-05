@@ -58,8 +58,22 @@ export function setSelfMute(muted: boolean): Promise<void> {
     return invoke("set_self_mute", { muted });
 }
 
+const SelfMuteStatusSchema = z.enum(["Muted", "Muting", "Unmuted", "Unmuting"]);
+export type SelfMuteStatus = z.infer<typeof SelfMuteStatusSchema>;
+
+export function getSelfMute(): Promise<SelfMuteStatus> {
+    return invoke("get_self_mute").then(SelfMuteStatusSchema.parse);
+}
+
 export function setSelfDeaf(deafened: boolean): Promise<void> {
     return invoke("set_self_deaf", { deafened });
+}
+
+const SelfDeafStatusSchema = z.enum(["Deafened", "Deafening", "Undeafened", "Undeafening"]);
+export type SelfDeafStatus = z.infer<typeof SelfDeafStatusSchema>;
+
+export function getSelfDeaf(): Promise<SelfDeafStatus> {
+    return invoke("get_self_deaf").then(SelfDeafStatusSchema.parse);
 }
 
 function setChannelRaw(channel_id: number): Promise<void> {

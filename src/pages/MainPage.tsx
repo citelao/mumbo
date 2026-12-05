@@ -10,7 +10,7 @@ import { CheckMenuItem, Menu, MenuItem, Submenu } from "@tauri-apps/api/menu";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { useEditor, EditorContent } from '@tiptap/react';
 import { createChatExtensions, getMessageHtml, IMAGE_MIME_TYPES, isMessageEmpty, sendImageFile } from '../chatEditor';
-import { setVolumeAdjustment } from "../invoke";
+import { getSelfDeaf, getSelfMute, setVolumeAdjustment } from "../invoke";
 
 export interface MainPageProps {
     protocolLog: ProtocolLog;
@@ -21,6 +21,7 @@ export interface MainPageProps {
     /** Sends an image, as a data URL, as a message of its own. */
     onSendImage: (image: string) => void;
     onSetSelfMute: (muted: boolean) => void;
+    onSetSelfDeaf: (deafened: boolean) => void;
     onSetChannel: (channel: MumbleChannel) => void;
     onSendUserMessage: (message: string, session: number[]) => void;
 }
@@ -49,6 +50,7 @@ export function MainPage(props: MainPageProps) {
     const [channels, setChannels] = useState<Channel[]>([]);
     const [chatMessages, setChatMessages] = useState<TextMessage[]>([]);
     const [selfMuted, setSelfMuted] = useState(false);
+    const [selfDeafened, setSelfDeafened] = useState(false);
     const [isDraggingFile, setIsDraggingFile] = useState(false);
 
     // The whole page is a drop target for images, not just the editor.
@@ -91,10 +93,14 @@ export function MainPage(props: MainPageProps) {
                 const users = await fetchUsers();
                 const channels = await fetchChannels();
                 const chatMessages = await fetchChatMessages();
+                const selfMuteStatus = await getSelfMute();
+                const selfDeafStatus = await getSelfDeaf();
                 if (!stopped) {
                     setUsers(users);
                     setChannels(channels);
                     setChatMessages(chatMessages);
+                    setSelfMuted(selfMuteStatus === "Muted" || selfMuteStatus === "Muting");
+                    setSelfDeafened(selfDeafStatus === "Deafened" || selfDeafStatus === "Deafening");
                 }
             } catch (error) {
                 // Keep showing the last good state; the next session change retries.
@@ -267,6 +273,14 @@ export function MainPage(props: MainPageProps) {
         content: '',
     });
 
+    const setMute = (muted: boolean) => {
+        props.onSetSelfMute(muted);
+    };
+
+    const setDeaf = (deafened: boolean) => {
+        props.onSetSelfDeaf(deafened);
+    };
+
     return (
         <>
             <main className={[styles.container, "container"].join(" ")} data-drop-target={isDraggingFile || undefined}>
@@ -278,11 +292,17 @@ export function MainPage(props: MainPageProps) {
                     </section>
                     <menu>
                         <button type="button" onClick={() => {
-                            props.onSetSelfMute(!selfMuted);
-                            setSelfMuted(!selfMuted);
+                            setMute(!selfMuted);
                         }}>
                             {selfMuted ? "Unmute" : "Mute"}
                         </button>
+
+                        <button type="button" onClick={() => {
+                            setDeaf(!selfDeafened);
+                        }}>
+                            {selfDeafened ? "Undeafen" : "Deafen"}
+                        </button>
+
                         <button type="button" onClick={props.onDisconnect}>
                             Disconnect
                         </button>

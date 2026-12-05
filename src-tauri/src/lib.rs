@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use mumbo_sdk::state::MumbleEvent;
 use mumbo_sdk as proto;
-use mumbo_sdk::client::{Connection, ConnectionOptions, SelfMuteStatus};
+use mumbo_sdk::client::{Connection, ConnectionOptions, SelfDeafStatus, SelfMuteStatus};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_log::fern::colors::ColoredLevelConfig;
@@ -307,18 +307,44 @@ fn send_user_message(state: tauri::State<'_, AppState>, message: String, session
 }
 
 #[tauri::command]
-fn set_self_mute(state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
+fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_mute(muted).map_err(|e| e.to_string())
+        connection.client.set_self_mute(muted).map_err(|e| e.to_string())?;
+
+        // Manually emit a session-changed event to notify listeners of the mute status change.
+        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+        Ok(())
     } else {
         Err("No active connection".into())
     }
 }
 
 #[tauri::command]
-fn set_self_deaf(state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
+fn get_self_mute(state: tauri::State<'_, AppState>) -> Result<SelfMuteStatus, String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())
+        Ok(connection.client.self_mute_status())
+    } else {
+        Err("No active connection".into())
+    }
+}
+
+#[tauri::command]
+fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())?;
+
+        // Manually emit a session-changed event to notify listeners of the deaf status change.
+        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+        Ok(())
+    } else {
+        Err("No active connection".into())
+    }
+}
+
+#[tauri::command]
+fn get_self_deaf(state: tauri::State<'_, AppState>) -> Result<SelfDeafStatus, String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        Ok(connection.client.self_deaf_status())
     } else {
         Err("No active connection".into())
     }
@@ -937,7 +963,9 @@ pub fn run() {
             send_channel_image,
             send_user_message,
             set_self_mute,
+            get_self_mute,
             set_self_deaf,
+            get_self_deaf,
             set_channel,
             set_volume_adjustment,
             disconnect
