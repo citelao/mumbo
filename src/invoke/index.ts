@@ -58,6 +58,10 @@ export function setSelfMute(muted: boolean): Promise<void> {
     return invoke("set_self_mute", { muted });
 }
 
+export function setSelfDeaf(deafened: boolean): Promise<void> {
+    return invoke("set_self_deaf", { deafened });
+}
+
 function setChannelRaw(channel_id: number): Promise<void> {
     return invoke("set_channel", { channelId: channel_id });
 }

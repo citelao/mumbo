@@ -16,6 +16,8 @@ export const SdkUser = z.strictObject({
   self_deaf: z.boolean(),
   priority_speaker: z.boolean(),
   recording: z.boolean(),
+  comment: z.string().nullable(),
+  comment_hash: z.string().nullable(),
 
   is_me: z.boolean(),
   is_speaking: z.boolean(),

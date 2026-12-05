@@ -316,6 +316,15 @@ fn set_self_mute(state: tauri::State<'_, AppState>, muted: bool) -> Result<(), S
 }
 
 #[tauri::command]
+fn set_self_deaf(state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())
+    } else {
+        Err("No active connection".into())
+    }
+}
+
+#[tauri::command]
 fn set_channel(state: tauri::State<'_, AppState>, channel_id: u32) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
         connection.client.set_channel(channel_id).map_err(|e| e.to_string())
@@ -530,6 +539,7 @@ async fn connect_internal(
         port: Some(port),
         password: Some(password),
         username: Some(name),
+        client_release: Some(format!("mumbo {}", env!("CARGO_PKG_VERSION"))),
     })
     .await
     .map_err(|e| Error::other(format!("Failed to connect: {}", describe_connect_error(&e))))?;
@@ -927,6 +937,7 @@ pub fn run() {
             send_channel_image,
             send_user_message,
             set_self_mute,
+            set_self_deaf,
             set_channel,
             set_volume_adjustment,
             disconnect
