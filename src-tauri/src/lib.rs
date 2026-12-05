@@ -1293,6 +1293,104 @@ mod tests {
         );
     }
 
+    /// Joins the dev server as a fresh user, for tests of our own state.
+    async fn join_dev_server(test: &str) -> Connection {
+        proto::client::connect(ConnectionOptions {
+            server: "localhost".into(),
+            port: Some(64738),
+            password: Some("test".into()),
+            username: Some(format!("mumbo-e2e-{test}-{}", std::process::id())),
+            ..Default::default()
+        })
+        .await
+        .expect("connecting to the dev server")
+    }
+
+    /// Waits until `self_state` shows `expected`, i.e. the server confirmed it.
+    async fn until_self_state(connection: &mut Connection, expected: SelfState) {
+        let reached = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while self_state(&connection.client) != expected {
+                connection.events.recv().await.expect("still connected");
+            }
+        })
+        .await;
+        assert!(
+            reached.is_ok(),
+            "expected {expected:?}, still {:?}",
+            self_state(&connection.client)
+        );
+    }
+
+    fn state(mute: SelfMuteStatus, deaf: SelfDeafStatus) -> SelfState {
+        SelfState { mute, deaf }
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn self_state_is_pending_until_the_server_confirms_deafen_and_unmute() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("self-deafen").await;
+        assert_eq!(self_state(&me.client), state(Unmuted, Undeafened));
+
+        // Deafening mutes too, at once, before the server confirms either.
+        me.client.set_self_deaf(true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Deafening));
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        // Unmuting undeafens too.
+        me.client.set_self_mute(false).unwrap();
+        assert_eq!(self_state(&me.client), state(Unmuting, Undeafening));
+        until_self_state(&mut me, state(Unmuted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn undeafening_returns_to_the_mute_from_before() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("self-undeafen").await;
+        me.client.set_self_mute(true).unwrap();
+        me.client.set_self_deaf(true).unwrap();
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        me.client.set_self_deaf(false).unwrap();
+        assert_eq!(self_state(&me.client), state(Muted, Undeafening));
+        until_self_state(&mut me, state(Muted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Murmur silently drops our state changes past a burst of about 5, so
+    /// thrashing can leave the server behind. What we show must still be the
+    /// last thing the user asked for. Needs the dev server, like `mix_a_talker`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn thrashing_mute_still_shows_the_last_request() {
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("thrash").await;
+
+        for i in 0..11 {
+            me.client.set_self_mute(i % 2 == 0).unwrap();
+        }
+
+        // The last request was to mute. Give the server time to answer (or not).
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while me.events.recv().await.is_some() {}
+        })
+        .await;
+        let shown = self_state(&me.client).mute;
+        assert!(
+            matches!(shown, SelfMuteStatus::Muted | SelfMuteStatus::Muting),
+            "shown as {shown:?}"
+        );
+        me.client.disconnect();
+    }
+
     /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
