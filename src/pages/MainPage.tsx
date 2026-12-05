@@ -11,6 +11,7 @@ import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { useEditor, EditorContent } from '@tiptap/react';
 import { createChatExtensions, getMessageHtml, IMAGE_MIME_TYPES, isMessageEmpty, sendImageFile } from '../chatEditor';
 import { getSelfState, setVolumeAdjustment } from "../invoke";
+import { coalesced } from "../helpers/coalesce";
 
 export interface MainPageProps {
     protocolLog: ProtocolLog;
@@ -107,22 +108,8 @@ export function MainPage(props: MainPageProps) {
             }
         };
 
-        // One refresh at a time, so an older one can't finish after a newer
-        // one and show stale state. Changes during a refresh queue one more.
-        let refreshing = false;
-        let changedSinceRefresh = false;
-        const refresh = async () => {
-            if (refreshing) {
-                changedSinceRefresh = true;
-                return;
-            }
-            refreshing = true;
-            do {
-                changedSinceRefresh = false;
-                await fetchAndShow();
-            } while (changedSinceRefresh && !stopped);
-            refreshing = false;
-        };
+        // So an older refresh can't finish after a newer one and show stale state.
+        const refresh = coalesced(fetchAndShow);
 
         console.log("Fetching initial state...");
         refresh();
