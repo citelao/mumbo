@@ -319,10 +319,24 @@ fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool)
     }
 }
 
+/// State about our self, done in 1 go to reduce calls & remain internally-consistent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+struct SelfState {
+    mute: SelfMuteStatus,
+    deaf: SelfDeafStatus,
+}
+
+fn self_state(client: &proto::client::MumbleClient) -> SelfState {
+    SelfState {
+        mute: client.self_mute_status(),
+        deaf: client.self_deaf_status(),
+    }
+}
+
 #[tauri::command]
-fn get_self_mute(state: tauri::State<'_, AppState>) -> Result<SelfMuteStatus, String> {
+fn get_self_state(state: tauri::State<'_, AppState>) -> Result<SelfState, String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        Ok(connection.client.self_mute_status())
+        Ok(self_state(&connection.client))
     } else {
         Err("No active connection".into())
     }
@@ -336,15 +350,6 @@ fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bo
         // Manually emit a session-changed event to notify listeners of the deaf status change.
         let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
         Ok(())
-    } else {
-        Err("No active connection".into())
-    }
-}
-
-#[tauri::command]
-fn get_self_deaf(state: tauri::State<'_, AppState>) -> Result<SelfDeafStatus, String> {
-    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        Ok(connection.client.self_deaf_status())
     } else {
         Err("No active connection".into())
     }
@@ -963,9 +968,8 @@ pub fn run() {
             send_channel_image,
             send_user_message,
             set_self_mute,
-            get_self_mute,
+            get_self_state,
             set_self_deaf,
-            get_self_deaf,
             set_channel,
             set_volume_adjustment,
             disconnect

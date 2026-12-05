@@ -10,7 +10,7 @@ import { CheckMenuItem, Menu, MenuItem, Submenu } from "@tauri-apps/api/menu";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { useEditor, EditorContent } from '@tiptap/react';
 import { createChatExtensions, getMessageHtml, IMAGE_MIME_TYPES, isMessageEmpty, sendImageFile } from '../chatEditor';
-import { getSelfDeaf, getSelfMute, setVolumeAdjustment } from "../invoke";
+import { getSelfState, setVolumeAdjustment } from "../invoke";
 
 export interface MainPageProps {
     protocolLog: ProtocolLog;
@@ -93,14 +93,13 @@ export function MainPage(props: MainPageProps) {
                 const users = await fetchUsers();
                 const channels = await fetchChannels();
                 const chatMessages = await fetchChatMessages();
-                const selfMuteStatus = await getSelfMute();
-                const selfDeafStatus = await getSelfDeaf();
+                const selfState = await getSelfState();
                 if (!stopped) {
                     setUsers(users);
                     setChannels(channels);
                     setChatMessages(chatMessages);
-                    setSelfMuted(selfMuteStatus === "Muted" || selfMuteStatus === "Muting");
-                    setSelfDeafened(selfDeafStatus === "Deafened" || selfDeafStatus === "Deafening");
+                    setSelfMuted(selfState.mute === "Muted" || selfState.mute === "Muting");
+                    setSelfDeafened(selfState.deaf === "Deafened" || selfState.deaf === "Deafening");
                 }
             } catch (error) {
                 // Keep showing the last good state; the next session change retries.
