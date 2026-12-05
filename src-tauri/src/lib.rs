@@ -1208,6 +1208,7 @@ mod tests {
                 // Unique names, even across tests running at once: a duplicate
                 // name kicks the earlier session.
                 username: Some(format!("mumbo-e2e-{test}-{role}-{}", std::process::id())),
+                ..Default::default()
             })
         };
         let listener = connect("listener").await.expect("connecting the listener");
@@ -1299,6 +1300,7 @@ mod tests {
                 port: Some(64738),
                 password: Some("test".into()),
                 username: Some(format!("mumbo-e2e-removed-{}", std::process::id())),
+                ..Default::default()
             })
         };
         let Connection { client, debug, audio, events } = connect().await.expect("connecting the first time");
@@ -1369,6 +1371,7 @@ mod tests {
             port: Some(port),
             password: None,
             username: Some("mumbo-test".into()),
+            ..Default::default()
         })
         .await
         .err()
