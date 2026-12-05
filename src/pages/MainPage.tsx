@@ -88,7 +88,7 @@ export function MainPage(props: MainPageProps) {
 
     useEffect(() => {
         let stopped = false;
-        const refresh = async () => {
+        const fetchAndShow = async () => {
             try {
                 const users = await fetchUsers();
                 const channels = await fetchChannels();
@@ -105,6 +105,23 @@ export function MainPage(props: MainPageProps) {
                 // Keep showing the last good state; the next session change retries.
                 console.error("Failed to refresh session state:", error);
             }
+        };
+
+        // One refresh at a time, so an older one can't finish after a newer
+        // one and show stale state. Changes during a refresh queue one more.
+        let refreshing = false;
+        let changedSinceRefresh = false;
+        const refresh = async () => {
+            if (refreshing) {
+                changedSinceRefresh = true;
+                return;
+            }
+            refreshing = true;
+            do {
+                changedSinceRefresh = false;
+                await fetchAndShow();
+            } while (changedSinceRefresh && !stopped);
+            refreshing = false;
         };
 
         console.log("Fetching initial state...");

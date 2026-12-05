@@ -322,6 +322,39 @@ describe("MainPage", () => {
         expect(screen.getByRole("button", { name: deafButton })).toBeTruthy();
     });
 
+    // Each session change starts a refresh. Thrashing the mute button starts
+    // many at once, and one that started earlier must not finish last and
+    // show its older state.
+    it("shows the latest self state when refreshes finish out of order", async () => {
+        const answer = mockInvoke.getMockImplementation()!;
+        let releaseStale!: () => void;
+        const staleHeld = new Promise<void>((resolve) => { releaseStale = resolve; });
+        let calls = 0;
+        mockInvoke.mockImplementation(async (command, args) => {
+            if (command === "get_self_state") {
+                calls++;
+                // Snapshot now, as Rust would, then hold the first answer back.
+                const self = backend.self;
+                if (calls === 1) await staleHeld;
+                return self;
+            }
+            return answer(command, args);
+        });
+        renderMainPage();
+
+        // The first refresh read "Unmuted" and is still in flight when we mute.
+        await vi.waitFor(() => expect(calls).toBe(1));
+        await selfStateBecomes({ mute: "Muting", deaf: "Undeafened" });
+        // Let any newer refresh finish first, so the stale one lands last.
+        await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
+        await act(async () => releaseStale());
+
+        // Once things settle, we're muted: the stale "Unmuted" answer must not win.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(screen.getByRole("button", { name: "Unmute" })).toBeTruthy();
+    });
+
     it("disconnects when asked", async () => {
         const user = userEvent.setup();
         const onDisconnect = vi.fn();
