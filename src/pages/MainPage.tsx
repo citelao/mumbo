@@ -191,8 +191,12 @@ export function MainPage(props: MainPageProps) {
     };
 
     const renderUser = (user: User) => {
-        const deafened = user.self_deaf || user.deaf;
-        const muted = user.self_mute || user.mute;
+        const deafened = user.is_me ?
+            selfDeafened || user.deaf
+            : user.self_deaf || user.deaf;
+        const muted = user.is_me ?
+            selfMuted || user.mute
+            : user.self_mute || user.mute;
         const deafened_text = deafened ? " deafened" : "";
         const muted_text = (muted && !deafened) ? " muted" : "";
 
