@@ -426,6 +426,7 @@ mod tests {
                 password: Some("test".into()),
                 // Unique names: a duplicate name kicks the earlier session.
                 username: Some(format!("mumbo-e2e-image-{role}-{}", std::process::id())),
+                ..Default::default()
             })
         };
         let mut sender = connect("sender").await.expect("connecting the sender");
