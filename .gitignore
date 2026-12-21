@@ -35,3 +35,5 @@ flatpak-repo
 
 # Local cargo overrides, e.g. `[patch]`ing mumbo-sdk to a local checkout
 /.cargo/config.toml
+
+*.afdesign~lock~
