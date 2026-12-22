@@ -2846,7 +2846,6 @@ dependencies = [
 [[package]]
 name = "mumbo-sdk"
 version = "0.1.0"
-source = "git+https://github.com/citelao/mumbo-sdk?branch=main#19d6385a2fe081a1cd7c1ca32764ceceb0a1ee35"
 dependencies = [
  "aes",
  "bytes",
