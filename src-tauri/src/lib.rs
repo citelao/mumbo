@@ -382,7 +382,7 @@ fn set_volume_adjustment(app: AppHandle, state: tauri::State<'_, AppState>, sess
     Ok(())
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Deserialize, Debug, Clone, PartialEq)]
 enum NotificationSound {
     Message,
     UserJoined,
@@ -411,6 +411,10 @@ impl NotificationSounds {
             NotificationSound::UserJoined => &self.user_joined,
             NotificationSound::UserLeft => &self.user_left,
         }
+    }
+
+    fn play(&self, audio: &audio::AudioModule, sound: NotificationSound, behavior: audio::PlayBehavior) {
+        audio.play_cue(self.get(sound), behavior);
     }
 }
 
@@ -580,6 +584,18 @@ fn publish_audio_devices(app: &tauri::AppHandle, audio: &audio::AudioModule) {
     });
 }
 
+/// The sound to play for `event`, if any.
+fn notification_sound(event: &MumbleEvent) -> Option<NotificationSound> {
+    match event {
+        MumbleEvent::ChatMessage => Some(NotificationSound::Message),
+        MumbleEvent::UserJoined { .. } => Some(NotificationSound::UserJoined),
+        // We only "leave" when kicked, and then the disconnect is reported instead.
+        MumbleEvent::UserLeft { user, .. } if !user.is_me => Some(NotificationSound::UserLeft),
+        MumbleEvent::Disconnected { .. } => Some(NotificationSound::UserLeft),
+        _ => None,
+    }
+}
+
 async fn connect_internal(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -647,24 +663,20 @@ async fn connect_internal(
     // Send state events to the app.
     let status_client = client.clone();
     let event_volumes = volumes_tx.clone();
+    let (call_over, call_over_rx) = tokio::sync::oneshot::channel::<()>();
     tauri::async_runtime::spawn(async move {
         let mut shown_channel: Option<String> = None;
         let reason = follow_until_disconnected(events, removals, &status_client, |event| {
-            if matches!(event, MumbleEvent::UsersChanged) {
+            if matches!(event, MumbleEvent::UserLeft { .. }) {
                 let present = status_client.state().lock().unwrap().users();
                 forget_departed_users(&event_volumes, present.iter().map(|user| user.session));
             }
 
-            // Play notification cues.
-            let state = app.state::<AppState>();
-            match event {
-                MumbleEvent::ChatMessage => {
-                    state.audio_module.play_cue(state.sounds.get(NotificationSound::Message), audio::PlayBehavior::default());
-                }
-                // MumbleEvent::Disconnected{ reason: _ } => {
-                //     state.audio_module.play_cue(state.sounds.get(NotificationSound::UserLeft), audio::PlayBehavior::default());
-                // }
-                _ => {}
+            if let Some(sound) = notification_sound(&event) {
+                let state = app.state::<AppState>();
+                state
+                    .sounds
+                    .play(&state.audio_module, sound, audio::PlayBehavior::IfIdle);
             }
 
             // TODO: a useful payload.
@@ -703,6 +715,8 @@ async fn connect_internal(
             }
         })
         .await;
+        // Every event's sound is queued, so the speakers can close once they've played.
+        drop(call_over);
         log::info!("Connection ended: {reason:?}");
         // Only if it's still ours: if the user disconnected or connected
         // elsewhere, it's already gone and the UI already moved on.
@@ -726,9 +740,16 @@ async fn connect_internal(
                     log::warn!("Failed to send mic audio: {e}");
                 }
             },
-            Mixer::new(audio, volumes_rx),
+            Mixer::new(audio, volumes_rx, call_over_rx),
         )
         .map_err(|e| Error::other(format!("Failed to start audio module: {}", e)))?;
+    // We're never reported as joining, and starting the audio drops sounds
+    // queued before it, so this plays here.
+    state.sounds.play(
+        &state.audio_module,
+        NotificationSound::UserJoined,
+        audio::PlayBehavior::IfIdle,
+    );
     tauri::async_runtime::spawn(async move {
         if let Err(e) = audio_task.await {
             // TODO: better reporting.
@@ -846,16 +867,23 @@ struct Mixer {
     volume_adjustments: watch::Receiver<HashMap<u32, f32>>,
 
     speakers: HashMap<u32, Speaker>,
+
+    /// Closed once the app has handled the connection's last events, which may
+    /// still play a sound. Until then, the mixer plays silence after the
+    /// connection closes, rather than ending.
+    call_over: tokio::sync::oneshot::Receiver<()>,
 }
 
 impl Mixer {
     /// Creates a new Mixer with the given packet receiver and volume adjustment receiver.
     fn new(packets: tokio::sync::mpsc::Receiver<proto::raw_udp::Audio>,
-           volume_adjustments: watch::Receiver<HashMap<u32, f32>>) -> Self {
+           volume_adjustments: watch::Receiver<HashMap<u32, f32>>,
+           call_over: tokio::sync::oneshot::Receiver<()>) -> Self {
         Self {
             packets,
             volume_adjustments,
             speakers: HashMap::new(),
+            call_over,
         }
     }
 
@@ -895,7 +923,14 @@ impl audio::SpeakerSource for Mixer {
                 }
                 Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
                 // Only once every queued packet has been taken: we disconnected.
-                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return Ok(None),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    if self.call_over.try_recv()
+                        != Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                    {
+                        return Ok(None);
+                    }
+                    break;
+                }
             }
         }
         mix_frame(&mut self.speakers).map(Some)
@@ -1038,6 +1073,40 @@ mod tests {
             assert!((0.25..1.0).contains(&seconds), "{seconds} s");
         }
     }
+
+    fn user(is_me: bool) -> proto::state::User {
+        proto::state::User {
+            is_me,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn joins_leaves_and_messages_have_sounds() {
+        let sound = |event| notification_sound(&event);
+        assert_eq!(sound(MumbleEvent::ChatMessage), Some(NotificationSound::Message));
+        assert_eq!(
+            sound(MumbleEvent::UserJoined { user: user(false) }),
+            Some(NotificationSound::UserJoined)
+        );
+        assert_eq!(
+            sound(MumbleEvent::UserLeft { user: user(false), removal: None }),
+            Some(NotificationSound::UserLeft)
+        );
+        assert_eq!(sound(MumbleEvent::UsersChanged), None);
+        assert_eq!(
+            sound(MumbleEvent::Disconnected { reason: None }),
+            Some(NotificationSound::UserLeft),
+            "we left"
+        );
+    }
+
+    #[test]
+    fn being_kicked_ourselves_has_no_leave_sound() {
+        let event = MumbleEvent::UserLeft { user: user(true), removal: None };
+
+        assert_eq!(notification_sound(&event), None);
+    }
     use crate::test_util::tone_strength;
 
     /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would.
@@ -1141,7 +1210,7 @@ mod tests {
     fn mixer_plays_the_packets_it_receives() {
         use crate::audio::SpeakerSource;
         let (sender, receiver) = tokio::sync::mpsc::channel(64);
-        let mut mixer = Mixer::new(receiver, no_volume_adjustments());
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
         for packet in tone_packets(440.0, 0.5, 25) {
             sender.try_send(audio_packet(7, packet)).unwrap();
         }
@@ -1159,7 +1228,7 @@ mod tests {
         let mixed_energy = |volume_db: Option<f32>| {
             let (sender, receiver) = tokio::sync::mpsc::channel(64);
             let (volumes, volumes_rx) = watch::channel(HashMap::new());
-            let mut mixer = Mixer::new(receiver, volumes_rx);
+            let mut mixer = Mixer::new(receiver, volumes_rx, call_already_over());
             if let Some(volume_db) = volume_db {
                 volumes.send_modify(|volumes| {
                     volumes.insert(7, volume_db);
@@ -1194,10 +1263,10 @@ mod tests {
         };
         // Both mixers play a tone before the one measured, so their jitter
         // buffers are equally warmed up.
-        let mut unadjusted = Mixer::new(tokio::sync::mpsc::channel(1).1, no_volume_adjustments());
+        let mut unadjusted = Mixer::new(tokio::sync::mpsc::channel(1).1, no_volume_adjustments(), call_already_over());
         tone_energy(&mut unadjusted);
         let (volumes, volumes_rx) = watch::channel(HashMap::new());
-        let mut mixer = Mixer::new(tokio::sync::mpsc::channel(1).1, volumes_rx);
+        let mut mixer = Mixer::new(tokio::sync::mpsc::channel(1).1, volumes_rx, call_already_over());
         volumes.send_modify(|volumes| {
             volumes.insert(7, -6.0);
         });
@@ -1236,16 +1305,38 @@ mod tests {
         assert!(!volumes_rx.has_changed().unwrap());
     }
 
+    /// For a `Mixer` that ends as soon as its connection closes.
+    fn call_already_over() -> tokio::sync::oneshot::Receiver<()> {
+        tokio::sync::oneshot::channel().1
+    }
+
     #[test]
     fn mixer_ends_when_the_connection_closes() {
         use crate::audio::SpeakerSource;
         let (sender, receiver) = tokio::sync::mpsc::channel(8);
-        let mut mixer = Mixer::new(receiver, no_volume_adjustments());
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
 
         let idle = mixer.next_frame().unwrap().expect("connected, just quiet");
         assert_eq!(idle, [0; MIX_FRAME_SAMPLES]);
 
         drop(sender);
+        assert!(mixer.next_frame().unwrap().is_none());
+    }
+
+    #[test]
+    fn mixer_plays_silence_until_the_call_is_over() {
+        use crate::audio::SpeakerSource;
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
+        let (call_over, call_over_rx) = tokio::sync::oneshot::channel();
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_over_rx);
+
+        // The connection closes before the app has handled its last events,
+        // which may still play a sound.
+        drop(sender);
+        let idle = mixer.next_frame().unwrap().expect("the call isn't over yet");
+        assert_eq!(idle, [0; MIX_FRAME_SAMPLES]);
+
+        drop(call_over);
         assert!(mixer.next_frame().unwrap().is_none());
     }
 
@@ -1298,7 +1389,7 @@ mod tests {
         };
 
         let (volumes, volumes_rx) = watch::channel(HashMap::new());
-        let mut mixer = Mixer::new(listener.audio, volumes_rx);
+        let mut mixer = Mixer::new(listener.audio, volumes_rx, call_already_over());
         if let Some(volume_db) = volume_db {
             volumes.send_modify(|volumes| {
                 volumes.insert(talker_session, volume_db);

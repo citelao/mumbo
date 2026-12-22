@@ -280,6 +280,7 @@ pub enum PlayBehavior {
 /// Starts `cue` if `behavior` allows it.
 fn start_cue(cues: &mut Vec<PlayingCue>, cue: &Cue, behavior: PlayBehavior) {
     if behavior == PlayBehavior::IfIdle && !cues.is_empty() {
+        log::debug!("Skipping a cue: {} already playing", cues.len());
         return;
     }
     cues.push(PlayingCue {
@@ -349,7 +350,8 @@ fn output_stream_config(device: &cpal::Device) -> Result<cpal::StreamConfig, Aud
 
 /// Tops `output` up to `target_samples` from `speakers`, with any `cues` mixed
 /// in. Everything played also goes to the echo canceller as its reference, so
-/// the mic can subtract it. Returns `false` once the source has ended.
+/// the mic can subtract it. Cues play on after the source ends, e.g. a sound
+/// for the call ending. Returns `false` once both have finished.
 fn top_up_output(
     output: &mut impl Producer<Item = i16>,
     target_samples: usize,
@@ -358,8 +360,10 @@ fn top_up_output(
     apm: &mut AudioProcessing,
 ) -> Result<bool, AudioError> {
     while output.occupied_len() < target_samples {
-        let Some(mut frame) = speakers.next_frame()? else {
-            return Ok(false);
+        let mut frame = match speakers.next_frame()? {
+            Some(frame) => frame,
+            None if !cues.lock().unwrap().is_empty() => [0; SPEAKER_FRAME_SAMPLES],
+            None => return Ok(false),
         };
         mix_cues(&mut frame, cues);
         let mut played = [0i16; SPEAKER_FRAME_SAMPLES];
@@ -690,8 +694,12 @@ impl AudioModule {
                         // tick: the card drains it at its own rate, so this follows the card's
                         // clock instead of drifting against this timer.
                         if !top_up_output(&mut output_producer, SPEAKER_TARGET_SAMPLES, &mut speakers, &cues, &mut apm)? {
-                            log::info!("Nothing left to play; stopping audio");
-                            break;
+                            // Closing the speakers would drop what's still buffered, e.g. the end of a cue.
+                            if output_producer.is_empty() {
+                                log::info!("Nothing left to play; stopping audio");
+                                break;
+                            }
+                            continue;
                         }
 
                         // Send complete mic frames, resampled to 48 kHz first.
@@ -1038,6 +1046,25 @@ mod tests {
             2 * SPEAKER_FRAME_SAMPLES,
             "frames before the end are still played"
         );
+    }
+
+    #[test]
+    fn cues_play_on_after_the_speakers_end() {
+        let (mut producer, mut consumer) = ring(4800);
+        let mut apm = audio_processing(Config::default());
+        let mut speakers = || -> Result<Option<Frame>, Error> { Ok(None) };
+        let cues = Mutex::new(vec![PlayingCue {
+            samples: vec![100; SPEAKER_FRAME_SAMPLES].into(),
+            position: 0,
+        }]);
+
+        let more = top_up_output(&mut producer, 1, &mut speakers, &cues, &mut apm).unwrap();
+
+        assert!(more, "still playing the cue");
+        assert_eq!(consumer.occupied_len(), SPEAKER_FRAME_SAMPLES);
+        consumer.clear();
+        let more = top_up_output(&mut producer, 1, &mut speakers, &cues, &mut apm).unwrap();
+        assert!(!more, "the cue has finished");
     }
 
     #[test]
