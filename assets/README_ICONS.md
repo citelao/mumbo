@@ -8,7 +8,10 @@ To generate new icons:
 ## App icons
 
 ```bash
-$ npm run tauri icon -p ./assets/icon.png
+# Generate all "simple" icons.
+# (NOTE: only regenerates macOS icons on Macs, with XCode 26+).
+# (NOTE: the macOS icon has its own copy of the "m"; update `macos_icon.icon` in Icon Composer)
+$ npm run generate:icons
 
 # Commit!
 ```
