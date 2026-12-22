@@ -43,6 +43,9 @@ jobs:
             os: windows-latest
             bundles: nsis
     runs-on: ${{ matrix.os }}
+    # Holds the macOS signing and notarization secrets.
+    # (The Release environment is limited to the `main` branch).
+    environment: Release
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,8 +66,56 @@ jobs:
           key: ${{ matrix.os }}
 
       # Bash on every OS: Windows' default PowerShell can swallow the `--`.
-      - run: npx tauri build --bundles ${{ matrix.bundles }} -- --locked
+      - if: runner.os != 'macOS'
+        run: npx tauri build --bundles ${{ matrix.bundles }} -- --locked
         shell: bash
+
+      # Tauri imports the certificate into a temporary keychain itself.
+      - name: Build, sign, and notarize (macOS)
+        if: runner.os == 'macOS'
+        env:
+          # Each of these certificates was exported as a secret (`gh secret set ...`).
+          #
+          # APPLE_CERTIFICATE:
+          # 1. Generate a CSR (https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request)
+          #    - e.g. with common name `Ben Stolovitz (Mumbo key)`.
+          # 2. Create a `Developer ID Application` certificate (https://developer.apple.com/account/resources/certificates/add) with the CSR.
+          # 3. Download & import the certificate into your keychain (probably `login`).
+          # 4. In Keychain Access > My Certificates, export the certificate row (not the key under it) as a `.p12` file.
+          #    Exporting the key can bundle the wrong certificate if several share that key.
+          # 5. Encode the `.p12` file as a base64 string and set it as the `APPLE_CERTIFICATE` secret:
+          #    e.g. `openssl base64 -A -in ~/Downloads/mumbo_dev_id_certificate.p12 | gh secret set APPLE_CERTIFICATE --env release`
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          # The password you set when exporting the `.p12` file above.
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+          # Overrides the ad-hoc "-" in tauri.conf.json.
+          APPLE_SIGNING_IDENTITY: Developer ID Application
+
+          # APPLE_API_KEY_P8, a team App Store Connect API key:
+          # 1. Create a team key with the `Developer` role (https://appstoreconnect.apple.com/access/integrations/api)
+          # 2. Download the key as a `.p8` file.
+          # 3. Export the `.p8` file:
+          #    - e.g. `gh secret set APPLE_API_KEY_P8 --env release < ~/Downloads/AuthKey_IDHERE.p8`
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          # The Key ID for that API key (on https://appstoreconnect.apple.com/access/integrations/api)
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          # Your Issuer ID (also on https://appstoreconnect.apple.com/access/integrations/api)
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH"
+          npx tauri build --bundles ${{ matrix.bundles }} -- --locked
+
+      # Tauri only warns if notarization credentials are missing, so check that
+      # Gatekeeper will accept the app before publishing it.
+      - name: Verify signature and notarization
+        if: runner.os == 'macOS'
+        run: |
+          app=target/release/bundle/macos/mumbo.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose "$app"
 
       # Collect installers under a flat, arch-tagged name so the release job
       # can upload them without clashing (e.g. two macOS builds).
