@@ -357,6 +357,15 @@ fn get_self_state(state: tauri::State<'_, AppState>) -> Result<SelfState, String
 fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
         connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())?;
+        state.sounds.play(
+            &state.audio_module,
+            if deafened {
+                NotificationSound::Deafened
+            } else {
+                NotificationSound::Undeafened
+            },
+            audio::PlayBehavior::Overlap,
+        );
 
         // Manually emit a session-changed event to notify listeners of the deaf status change.
         let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
@@ -394,10 +403,15 @@ fn set_volume_adjustment(app: AppHandle, state: tauri::State<'_, AppState>, sess
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 enum NotificationSound {
     Message,
+
     UserJoined,
     UserLeft,
+
     Muted,
     Unmuted,
+
+    Deafened,
+    Undeafened,
 }
 
 /// The notification sounds, decoded at startup.
@@ -407,6 +421,8 @@ struct NotificationSounds {
     user_left: audio::Cue,
     muted: audio::Cue,
     unmuted: audio::Cue,
+    deafened: audio::Cue,
+    undeafened: audio::Cue,
 }
 
 impl NotificationSounds {
@@ -417,6 +433,8 @@ impl NotificationSounds {
             user_left: audio::Cue::from_mp3(include_bytes!("../../assets/sound_leave.mp3"))?,
             muted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_mute.mp3"))?,
             unmuted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_unmute.mp3"))?,
+            deafened: audio::Cue::from_mp3(include_bytes!("../../assets/sound_deafen.mp3"))?,
+            undeafened: audio::Cue::from_mp3(include_bytes!("../../assets/sound_undeafen.mp3"))?,
         })
     }
 
@@ -427,6 +445,8 @@ impl NotificationSounds {
             NotificationSound::UserLeft => &self.user_left,
             NotificationSound::Muted => &self.muted,
             NotificationSound::Unmuted => &self.unmuted,
+            NotificationSound::Deafened => &self.deafened,
+            NotificationSound::Undeafened => &self.undeafened,
         }
     }
 
