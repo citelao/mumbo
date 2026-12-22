@@ -37,3 +37,5 @@ flatpak-repo
 /.cargo/config.toml
 
 *.afdesign~lock~
+# Logic Pro autosaves; their names contain ":", which Windows checkouts reject.
+**/*.logicx/**/Autosave/
