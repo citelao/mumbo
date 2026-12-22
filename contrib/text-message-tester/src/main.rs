@@ -25,6 +25,7 @@ fn options(username: &str) -> ConnectionOptions {
         ),
         password: Some(std::env::var("MUMBLE_PASSWORD").unwrap_or("test".into())),
         username: Some(username.into()),
+        ..Default::default()
     }
 }
 

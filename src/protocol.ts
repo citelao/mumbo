@@ -152,36 +152,6 @@ const ServerConfig = z.strictObject({
   recording_allowed: z.boolean().nullable(),
 });
 
-const PacketStats = z.strictObject({
-  good: u32.nullable(),
-  late: u32.nullable(),
-  lost: u32.nullable(),
-  resync: u32.nullable(),
-});
-
-// The answer to `request_user_stats`. Pings are f32.
-const UserStats = z.strictObject({
-  session: u32.nullable(),
-  stats_only: z.boolean().nullable(),
-  certificates: z.array(bytes),
-  from_client: PacketStats.nullable(),
-  from_server: PacketStats.nullable(),
-  udp_packets: u32.nullable(),
-  tcp_packets: u32.nullable(),
-  udp_ping_avg: z.number().nullable(),
-  udp_ping_var: z.number().nullable(),
-  tcp_ping_avg: z.number().nullable(),
-  tcp_ping_var: z.number().nullable(),
-  version: Version.nullable(),
-  celt_versions: z.array(i32),
-  address: bytes.nullable(),
-  bandwidth: u32.nullable(),
-  onlinesecs: u32.nullable(),
-  idlesecs: u32.nullable(),
-  strong_certificate: z.boolean().nullable(),
-  opus: z.boolean().nullable(),
-});
-
 // `audio::Header` is a protobuf oneof, which serde tags externally.
 const AudioHeader = z.union([
   z.strictObject({ Target: u32 }),
@@ -228,7 +198,6 @@ export const ServerToClientMessage = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("PermissionQuery"), data: PermissionQuery }),
   z.strictObject({ type: z.literal("CodecVersion"), data: CodecVersion }),
   z.strictObject({ type: z.literal("ServerConfig"), data: ServerConfig }),
-  z.strictObject({ type: z.literal("UserStats"), data: UserStats }),
   // A message type the SDK doesn't decode, passed through raw.
   z.strictObject({ type: z.literal("Unknown"), data: z.strictObject({ type_id: u16, payload: bytes }) }),
 ]);

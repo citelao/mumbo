@@ -13,4 +13,10 @@ pub enum PipelineError {
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    #[error("Couldn't decode sound: {0}")]
+    Decode(#[from] symphonia::core::errors::Error),
+
+    #[error("Unusable sound: {0}")]
+    UnusableSound(String),
 }

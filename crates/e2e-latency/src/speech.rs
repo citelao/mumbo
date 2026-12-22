@@ -237,6 +237,8 @@ pub async fn receiver() -> Result<(), Box<dyn Error>> {
     let mut mixer = Mixer::new(
         packets_rx,
         tokio::sync::watch::channel(Default::default()).1,
+        // The sender is dropped: the mixer ends when the packets stop, with no call-end sound.
+        tokio::sync::oneshot::channel().1,
     );
     let mut apm = audio_processing(apm_config());
     apm.set_stream_delay_ms(50)?;
@@ -254,7 +256,13 @@ pub async fn receiver() -> Result<(), Box<dyn Error>> {
             )
             .into());
         }
-        if !top_up_output(&mut queue_in, PLAYBACK_QUEUE_SAMPLES, &mut mixer, &mut apm)? {
+        if !top_up_output(
+            &mut queue_in,
+            PLAYBACK_QUEUE_SAMPLES,
+            &mut mixer,
+            &Default::default(),
+            &mut apm,
+        )? {
             return Err("connection closed before every utterance was heard".into());
         }
 

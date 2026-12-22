@@ -5,6 +5,7 @@ use std::sync::Arc;
 use mumbo_sdk::state::MumbleEvent;
 use mumbo_sdk as proto;
 use mumbo_sdk::client::{Connection, ConnectionOptions, SelfDeafStatus, SelfMuteStatus};
+use serde::Deserialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_log::fern::colors::ColoredLevelConfig;
@@ -135,6 +136,7 @@ fn disconnect_reason(removal: Option<DisconnectReason>, sdk_reason: Option<Strin
 struct AppState {
     connection: std::sync::Mutex<Option<MumbleConnection>>,
     audio_module: audio::AudioModule,
+    sounds: NotificationSounds,
 }
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -308,6 +310,15 @@ fn send_user_message(state: tauri::State<'_, AppState>, message: String, session
 fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
         connection.client.set_self_mute(muted).map_err(|e| e.to_string())?;
+        state.sounds.play(
+            &state.audio_module,
+            if muted {
+                NotificationSound::Muted
+            } else {
+                NotificationSound::Unmuted
+            },
+            audio::PlayBehavior::Overlap,
+        );
 
         // Manually emit a session-changed event to notify listeners of the mute status change.
         let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
@@ -344,6 +355,15 @@ fn get_self_state(state: tauri::State<'_, AppState>) -> Result<SelfState, String
 fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
         connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())?;
+        state.sounds.play(
+            &state.audio_module,
+            if deafened {
+                NotificationSound::Deafened
+            } else {
+                NotificationSound::Undeafened
+            },
+            audio::PlayBehavior::Overlap,
+        );
 
         // Manually emit a session-changed event to notify listeners of the deaf status change.
         let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
@@ -376,6 +396,61 @@ fn set_volume_adjustment(app: AppHandle, state: tauri::State<'_, AppState>, sess
         return Err("No active connection".into());
     }
     Ok(())
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+enum NotificationSound {
+    Message,
+
+    UserJoined,
+    UserLeft,
+
+    Muted,
+    Unmuted,
+
+    Deafened,
+    Undeafened,
+}
+
+/// The notification sounds, decoded at startup.
+struct NotificationSounds {
+    message: audio::Cue,
+    user_joined: audio::Cue,
+    user_left: audio::Cue,
+    muted: audio::Cue,
+    unmuted: audio::Cue,
+    deafened: audio::Cue,
+    undeafened: audio::Cue,
+}
+
+impl NotificationSounds {
+    fn load() -> Result<Self, audio::AudioError> {
+        Ok(Self {
+            message: audio::Cue::from_mp3(include_bytes!("../../assets/sound_message.mp3"))?,
+            user_joined: audio::Cue::from_mp3(include_bytes!("../../assets/sound_join.mp3"))?,
+            user_left: audio::Cue::from_mp3(include_bytes!("../../assets/sound_leave.mp3"))?,
+            muted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_mute.mp3"))?,
+            unmuted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_unmute.mp3"))?,
+            deafened: audio::Cue::from_mp3(include_bytes!("../../assets/sound_deafen.mp3"))?,
+            undeafened: audio::Cue::from_mp3(include_bytes!("../../assets/sound_undeafen.mp3"))?,
+        })
+    }
+
+    fn get(&self, sound: NotificationSound) -> &audio::Cue {
+        match sound {
+            NotificationSound::Message => &self.message,
+            NotificationSound::UserJoined => &self.user_joined,
+            NotificationSound::UserLeft => &self.user_left,
+            NotificationSound::Muted => &self.muted,
+            NotificationSound::Unmuted => &self.unmuted,
+            NotificationSound::Deafened => &self.deafened,
+            NotificationSound::Undeafened => &self.undeafened,
+        }
+    }
+
+    fn play(&self, audio: &audio::AudioModule, sound: NotificationSound, behavior: audio::PlayBehavior) {
+        audio.play_cue(self.get(sound), behavior);
+    }
 }
 
 /// Forwards debug messages until the connection closes. A consumer that falls
@@ -544,6 +619,18 @@ fn publish_audio_devices(app: &tauri::AppHandle, audio: &audio::AudioModule) {
     });
 }
 
+/// The sound to play for `event`, if any.
+fn notification_sound(event: &MumbleEvent) -> Option<NotificationSound> {
+    match event {
+        MumbleEvent::ChatMessage => Some(NotificationSound::Message),
+        MumbleEvent::UserJoined { .. } => Some(NotificationSound::UserJoined),
+        // We only "leave" when kicked, and then the disconnect is reported instead.
+        MumbleEvent::UserLeft { user, .. } if !user.is_me => Some(NotificationSound::UserLeft),
+        MumbleEvent::Disconnected { .. } => Some(NotificationSound::UserLeft),
+        _ => None,
+    }
+}
+
 async fn connect_internal(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -583,6 +670,7 @@ async fn connect_internal(
 
     // Owned by the events task below, so the Windows "call" ends with the connection.
     let mute_client = client.clone();
+    let mute_app = app.clone();
     let mut universal_muter = match UniversalMuter::new(move |muted| {
         // Windows may report a press that matches what we already asked for
         // (e.g. echoing a confirmation), so only act on real changes.
@@ -595,7 +683,18 @@ async fn connect_internal(
         }
         if let Err(e) = mute_client.set_self_mute(muted) {
             log::warn!("Universal mute couldn't change mute: {e}");
+            return;
         }
+        let state = mute_app.state::<AppState>();
+        state.sounds.play(
+            &state.audio_module,
+            if muted {
+                NotificationSound::Muted
+            } else {
+                NotificationSound::Unmuted
+            },
+            audio::PlayBehavior::Overlap,
+        );
     }) {
         Ok(muter) => Some(muter),
         Err(e) => {
@@ -611,12 +710,20 @@ async fn connect_internal(
     // Send state events to the app.
     let status_client = client.clone();
     let event_volumes = volumes_tx.clone();
+    let (call_over, call_over_rx) = tokio::sync::oneshot::channel::<()>();
     tauri::async_runtime::spawn(async move {
         let mut shown_channel: Option<String> = None;
         let reason = follow_until_disconnected(events, removals, &status_client, |event| {
-            if matches!(event, MumbleEvent::UsersChanged) {
+            if matches!(event, MumbleEvent::UserLeft { .. }) {
                 let present = status_client.state().lock().unwrap().users();
                 forget_departed_users(&event_volumes, present.iter().map(|user| user.session));
+            }
+
+            if let Some(sound) = notification_sound(&event) {
+                let state = app.state::<AppState>();
+                state
+                    .sounds
+                    .play(&state.audio_module, sound, audio::PlayBehavior::IfIdle);
             }
 
             // TODO: a useful payload.
@@ -655,6 +762,8 @@ async fn connect_internal(
             }
         })
         .await;
+        // Every event's sound is queued, so the speakers can close once they've played.
+        drop(call_over);
         log::info!("Connection ended: {reason:?}");
         // Only if it's still ours: if the user disconnected or connected
         // elsewhere, it's already gone and the UI already moved on.
@@ -678,9 +787,16 @@ async fn connect_internal(
                     log::warn!("Failed to send mic audio: {e}");
                 }
             },
-            mumbo_audio::speaker::Mixer::new(audio, volumes_rx),
+            mumbo_audio::speaker::Mixer::new(audio, volumes_rx, call_over_rx),
         )
         .map_err(|e| Error::other(format!("Failed to start audio module: {}", e)))?;
+    // We're never reported as joining, and starting the audio drops sounds
+    // queued before it, so this plays here.
+    state.sounds.play(
+        &state.audio_module,
+        NotificationSound::UserJoined,
+        audio::PlayBehavior::IfIdle,
+    );
     tauri::async_runtime::spawn(async move {
         if let Err(e) = audio_task.await {
             // TODO: better reporting.
@@ -747,6 +863,7 @@ pub fn run() {
             app.manage(AppState {
                 connection: Default::default(),
                 audio_module,
+                sounds: NotificationSounds::load()?,
             });
             Ok(())
         })
@@ -785,6 +902,56 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_sounds_decode() {
+        let sounds = NotificationSounds::load().unwrap();
+        for cue in [
+            &sounds.message,
+            &sounds.user_joined,
+            &sounds.user_left,
+            &sounds.muted,
+            &sounds.unmuted,
+        ] {
+            // Each file is under a second, trimmed of trailing silence.
+            let seconds = cue.duration().as_secs_f32();
+            assert!((0.25..1.0).contains(&seconds), "{seconds} s");
+        }
+    }
+
+    fn user(is_me: bool) -> proto::state::User {
+        proto::state::User {
+            is_me,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn joins_leaves_and_messages_have_sounds() {
+        let sound = |event| notification_sound(&event);
+        assert_eq!(sound(MumbleEvent::ChatMessage), Some(NotificationSound::Message));
+        assert_eq!(
+            sound(MumbleEvent::UserJoined { user: user(false) }),
+            Some(NotificationSound::UserJoined)
+        );
+        assert_eq!(
+            sound(MumbleEvent::UserLeft { user: user(false), removal: None }),
+            Some(NotificationSound::UserLeft)
+        );
+        assert_eq!(sound(MumbleEvent::UsersChanged), None);
+        assert_eq!(
+            sound(MumbleEvent::Disconnected { reason: None }),
+            Some(NotificationSound::UserLeft),
+            "we left"
+        );
+    }
+
+    #[test]
+    fn being_kicked_ourselves_has_no_leave_sound() {
+        let event = MumbleEvent::UserLeft { user: user(true), removal: None };
+
+        assert_eq!(notification_sound(&event), None);
+    }
     #[test]
     fn departed_users_lose_their_volume_adjustment() {
         let (volumes, _volumes_rx) = watch::channel(HashMap::from([(3, -6.0), (5, -12.0)]));

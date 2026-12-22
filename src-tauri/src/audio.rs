@@ -1,4 +1,7 @@
-use std::str::FromStr;
+use std::{
+    str::FromStr,
+    sync::{Arc, Mutex},
+};
 
 use cpal::{
     DeviceId,
@@ -7,8 +10,12 @@ use cpal::{
 use mumbo_audio::{
     PipelineError,
     mic::{DESIRED_INPUT_SAMPLE_RATE, MicFrameSink, MicPipeline, apm_config, audio_processing},
-    speaker::{PLAYBACK_QUEUE_SAMPLES, SPEAKER_SAMPLE_RATE, SpeakerSource, top_up_output},
+    speaker::{
+        PLAYBACK_QUEUE_SAMPLES, PlayingCue, SPEAKER_SAMPLE_RATE, SpeakerSource, start_cue,
+        top_up_output,
+    },
 };
+pub use mumbo_audio::speaker::{Cue, PlayBehavior};
 use ringbuf::{
     HeapRb,
     traits::{Consumer, Observer, Producer, Split},
@@ -259,6 +266,9 @@ pub struct AudioModule {
 
     /// Read for every mic frame, so toggling it applies to a call in progress.
     noise_suppression: tokio::sync::watch::Sender<bool>,
+
+    /// Mixed into the speakers by the audio loop while a call is running.
+    cues: Arc<Mutex<Vec<PlayingCue>>>,
 }
 
 fn find_device(devices: &[AudioDevice], id: &str) -> Result<AudioDevice, AudioError> {
@@ -290,7 +300,14 @@ impl AudioModule {
             output_devices: output_devices_tx,
             preferred_output_device: preferred_output_device_tx,
             noise_suppression: noise_suppression_tx,
+            cues: Default::default(),
         })
+    }
+
+    /// Plays `cue` over the call. Cues only play during a call: the speakers
+    /// are only open then.
+    pub fn play_cue(&self, cue: &Cue, behavior: PlayBehavior) {
+        start_cue(&mut self.cues.lock().unwrap(), cue, behavior);
     }
 
     pub fn noise_suppression(&self) -> tokio::sync::watch::Receiver<bool> {
@@ -393,6 +410,9 @@ impl AudioModule {
         let apm_config = apm_config();
         let mut apm = audio_processing(apm_config.clone());
         let noise_suppression = self.noise_suppression.subscribe();
+        // Cues requested while no call was running would otherwise all play at once now.
+        let cues = self.cues.clone();
+        cues.lock().unwrap().clear();
 
         // A best-guess for the network-induced delay.
         // TODO: measure actual network delay and update this value accordingly.
@@ -455,9 +475,13 @@ impl AudioModule {
                         // Top the ring buffer up to a fixed level rather than mixing once per
                         // tick: the card drains it at its own rate, so this follows the card's
                         // clock instead of drifting against this timer.
-                        if !top_up_output(&mut output_producer, PLAYBACK_QUEUE_SAMPLES, &mut speakers, &mut apm)? {
-                            log::info!("Nothing left to play; stopping audio");
-                            break;
+                        if !top_up_output(&mut output_producer, PLAYBACK_QUEUE_SAMPLES, &mut speakers, &cues, &mut apm)? {
+                            // Closing the speakers would drop what's still buffered, e.g. the end of a cue.
+                            if output_producer.is_empty() {
+                                log::info!("Nothing left to play; stopping audio");
+                                break;
+                            }
+                            continue;
                         }
 
                         captured.resize(input_consumer.occupied_len(), 0.0);

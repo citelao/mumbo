@@ -1,4 +1,11 @@
+<center>
+
+![Mumbo icon](./src-tauri/icons/128x128.png)
+</center>
+
 # Mumbo
+
+A standards-compliant [Mumble](https://www.mumble.info) client.
 
 This is still in development. I wanted to learn Tauri & I wanted a Mumble client that was auto-configured with good audio.
 
