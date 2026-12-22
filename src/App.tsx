@@ -7,7 +7,7 @@ import "./App.scss";
 import LoginPage, { OnConnectParams, OnConnectResult } from "./pages/LoginPage";
 import { MainPage } from "./pages/MainPage";
 import SettingsStore, { Server, Settings } from "./settings";
-import { connect, disconnect, sendChannelMessage, sendChannelImage, setChannel, setSelfMute, sendUserMessage } from "./invoke";
+import { connect, disconnect, sendChannelMessage, sendChannelImage, setChannel, setSelfMute, setSelfDeaf, sendUserMessage } from "./invoke";
 import type { Channel as MumbleChannel } from "./invoke/mumbleState";
 import { onDisconnected, type DisconnectReason } from "./invoke/connection";
 
@@ -169,6 +169,7 @@ function App(props: AppProps) {
             onSendMessage={onSendMessage}
             onSendImage={onSendImage}
             onSetSelfMute={setSelfMute}
+            onSetSelfDeaf={setSelfDeaf}
             onDisconnect={onDisconnect}
             onSetChannel={onSetChannel}
             onSendUserMessage={onSendUserMessage} />;

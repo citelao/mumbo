@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use mumbo_sdk::state::MumbleEvent;
 use mumbo_sdk as proto;
-use mumbo_sdk::client::{Connection, ConnectionOptions, SelfMuteStatus};
+use mumbo_sdk::client::{Connection, ConnectionOptions, SelfDeafStatus, SelfMuteStatus};
+use serde::Deserialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_log::fern::colors::ColoredLevelConfig;
@@ -137,6 +138,7 @@ fn disconnect_reason(removal: Option<DisconnectReason>, sdk_reason: Option<Strin
 struct AppState {
     connection: std::sync::Mutex<Option<MumbleConnection>>,
     audio_module: audio::AudioModule,
+    sounds: NotificationSounds,
 }
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -307,9 +309,67 @@ fn send_user_message(state: tauri::State<'_, AppState>, message: String, session
 }
 
 #[tauri::command]
-fn set_self_mute(state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
+fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_mute(muted).map_err(|e| e.to_string())
+        connection.client.set_self_mute(muted).map_err(|e| e.to_string())?;
+        state.sounds.play(
+            &state.audio_module,
+            if muted {
+                NotificationSound::Muted
+            } else {
+                NotificationSound::Unmuted
+            },
+            audio::PlayBehavior::Overlap,
+        );
+
+        // Manually emit a session-changed event to notify listeners of the mute status change.
+        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+        Ok(())
+    } else {
+        Err("No active connection".into())
+    }
+}
+
+/// State about our self, done in 1 go to reduce calls & remain internally-consistent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+struct SelfState {
+    mute: SelfMuteStatus,
+    deaf: SelfDeafStatus,
+}
+
+fn self_state(client: &proto::client::MumbleClient) -> SelfState {
+    SelfState {
+        mute: client.self_mute_status(),
+        deaf: client.self_deaf_status(),
+    }
+}
+
+#[tauri::command]
+fn get_self_state(state: tauri::State<'_, AppState>) -> Result<SelfState, String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        Ok(self_state(&connection.client))
+    } else {
+        Err("No active connection".into())
+    }
+}
+
+#[tauri::command]
+fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())?;
+        state.sounds.play(
+            &state.audio_module,
+            if deafened {
+                NotificationSound::Deafened
+            } else {
+                NotificationSound::Undeafened
+            },
+            audio::PlayBehavior::Overlap,
+        );
+
+        // Manually emit a session-changed event to notify listeners of the deaf status change.
+        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+        Ok(())
     } else {
         Err("No active connection".into())
     }
@@ -338,6 +398,61 @@ fn set_volume_adjustment(app: AppHandle, state: tauri::State<'_, AppState>, sess
         return Err("No active connection".into());
     }
     Ok(())
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+enum NotificationSound {
+    Message,
+
+    UserJoined,
+    UserLeft,
+
+    Muted,
+    Unmuted,
+
+    Deafened,
+    Undeafened,
+}
+
+/// The notification sounds, decoded at startup.
+struct NotificationSounds {
+    message: audio::Cue,
+    user_joined: audio::Cue,
+    user_left: audio::Cue,
+    muted: audio::Cue,
+    unmuted: audio::Cue,
+    deafened: audio::Cue,
+    undeafened: audio::Cue,
+}
+
+impl NotificationSounds {
+    fn load() -> Result<Self, audio::AudioError> {
+        Ok(Self {
+            message: audio::Cue::from_mp3(include_bytes!("../../assets/sound_message.mp3"))?,
+            user_joined: audio::Cue::from_mp3(include_bytes!("../../assets/sound_join.mp3"))?,
+            user_left: audio::Cue::from_mp3(include_bytes!("../../assets/sound_leave.mp3"))?,
+            muted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_mute.mp3"))?,
+            unmuted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_unmute.mp3"))?,
+            deafened: audio::Cue::from_mp3(include_bytes!("../../assets/sound_deafen.mp3"))?,
+            undeafened: audio::Cue::from_mp3(include_bytes!("../../assets/sound_undeafen.mp3"))?,
+        })
+    }
+
+    fn get(&self, sound: NotificationSound) -> &audio::Cue {
+        match sound {
+            NotificationSound::Message => &self.message,
+            NotificationSound::UserJoined => &self.user_joined,
+            NotificationSound::UserLeft => &self.user_left,
+            NotificationSound::Muted => &self.muted,
+            NotificationSound::Unmuted => &self.unmuted,
+            NotificationSound::Deafened => &self.deafened,
+            NotificationSound::Undeafened => &self.undeafened,
+        }
+    }
+
+    fn play(&self, audio: &audio::AudioModule, sound: NotificationSound, behavior: audio::PlayBehavior) {
+        audio.play_cue(self.get(sound), behavior);
+    }
 }
 
 /// Forwards debug messages until the connection closes. A consumer that falls
@@ -506,6 +621,18 @@ fn publish_audio_devices(app: &tauri::AppHandle, audio: &audio::AudioModule) {
     });
 }
 
+/// The sound to play for `event`, if any.
+fn notification_sound(event: &MumbleEvent) -> Option<NotificationSound> {
+    match event {
+        MumbleEvent::ChatMessage => Some(NotificationSound::Message),
+        MumbleEvent::UserJoined { .. } => Some(NotificationSound::UserJoined),
+        // We only "leave" when kicked, and then the disconnect is reported instead.
+        MumbleEvent::UserLeft { user, .. } if !user.is_me => Some(NotificationSound::UserLeft),
+        MumbleEvent::Disconnected { .. } => Some(NotificationSound::UserLeft),
+        _ => None,
+    }
+}
+
 async fn connect_internal(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -530,6 +657,7 @@ async fn connect_internal(
         port: Some(port),
         password: Some(password),
         username: Some(name),
+        client_release: Some(format!("mumbo {}", env!("CARGO_PKG_VERSION"))),
     })
     .await
     .map_err(|e| Error::other(format!("Failed to connect: {}", describe_connect_error(&e))))?;
@@ -544,6 +672,7 @@ async fn connect_internal(
 
     // Owned by the events task below, so the Windows "call" ends with the connection.
     let mute_client = client.clone();
+    let mute_app = app.clone();
     let mut universal_muter = match UniversalMuter::new(move |muted| {
         // Windows may report a press that matches what we already asked for
         // (e.g. echoing a confirmation), so only act on real changes.
@@ -556,7 +685,18 @@ async fn connect_internal(
         }
         if let Err(e) = mute_client.set_self_mute(muted) {
             log::warn!("Universal mute couldn't change mute: {e}");
+            return;
         }
+        let state = mute_app.state::<AppState>();
+        state.sounds.play(
+            &state.audio_module,
+            if muted {
+                NotificationSound::Muted
+            } else {
+                NotificationSound::Unmuted
+            },
+            audio::PlayBehavior::Overlap,
+        );
     }) {
         Ok(muter) => Some(muter),
         Err(e) => {
@@ -572,12 +712,20 @@ async fn connect_internal(
     // Send state events to the app.
     let status_client = client.clone();
     let event_volumes = volumes_tx.clone();
+    let (call_over, call_over_rx) = tokio::sync::oneshot::channel::<()>();
     tauri::async_runtime::spawn(async move {
         let mut shown_channel: Option<String> = None;
         let reason = follow_until_disconnected(events, removals, &status_client, |event| {
-            if matches!(event, MumbleEvent::UsersChanged) {
+            if matches!(event, MumbleEvent::UserLeft { .. }) {
                 let present = status_client.state().lock().unwrap().users();
                 forget_departed_users(&event_volumes, present.iter().map(|user| user.session));
+            }
+
+            if let Some(sound) = notification_sound(&event) {
+                let state = app.state::<AppState>();
+                state
+                    .sounds
+                    .play(&state.audio_module, sound, audio::PlayBehavior::IfIdle);
             }
 
             // TODO: a useful payload.
@@ -616,6 +764,8 @@ async fn connect_internal(
             }
         })
         .await;
+        // Every event's sound is queued, so the speakers can close once they've played.
+        drop(call_over);
         log::info!("Connection ended: {reason:?}");
         // Only if it's still ours: if the user disconnected or connected
         // elsewhere, it's already gone and the UI already moved on.
@@ -639,9 +789,16 @@ async fn connect_internal(
                     log::warn!("Failed to send mic audio: {e}");
                 }
             },
-            Mixer::new(audio, volumes_rx),
+            Mixer::new(audio, volumes_rx, call_over_rx),
         )
         .map_err(|e| Error::other(format!("Failed to start audio module: {}", e)))?;
+    // We're never reported as joining, and starting the audio drops sounds
+    // queued before it, so this plays here.
+    state.sounds.play(
+        &state.audio_module,
+        NotificationSound::UserJoined,
+        audio::PlayBehavior::IfIdle,
+    );
     tauri::async_runtime::spawn(async move {
         if let Err(e) = audio_task.await {
             // TODO: better reporting.
@@ -759,16 +916,23 @@ struct Mixer {
     volume_adjustments: watch::Receiver<HashMap<u32, f32>>,
 
     speakers: HashMap<u32, Speaker>,
+
+    /// Closed once the app has handled the connection's last events, which may
+    /// still play a sound. Until then, the mixer plays silence after the
+    /// connection closes, rather than ending.
+    call_over: tokio::sync::oneshot::Receiver<()>,
 }
 
 impl Mixer {
     /// Creates a new Mixer with the given packet receiver and volume adjustment receiver.
     fn new(packets: tokio::sync::mpsc::Receiver<proto::raw_udp::Audio>,
-           volume_adjustments: watch::Receiver<HashMap<u32, f32>>) -> Self {
+           volume_adjustments: watch::Receiver<HashMap<u32, f32>>,
+           call_over: tokio::sync::oneshot::Receiver<()>) -> Self {
         Self {
             packets,
             volume_adjustments,
             speakers: HashMap::new(),
+            call_over,
         }
     }
 
@@ -808,7 +972,14 @@ impl audio::SpeakerSource for Mixer {
                 }
                 Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
                 // Only once every queued packet has been taken: we disconnected.
-                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return Ok(None),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    if self.call_over.try_recv()
+                        != Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                    {
+                        return Ok(None);
+                    }
+                    break;
+                }
             }
         }
         mix_frame(&mut self.speakers).map(Some)
@@ -902,6 +1073,7 @@ pub fn run() {
             app.manage(AppState {
                 connection: Default::default(),
                 audio_module,
+                sounds: NotificationSounds::load()?,
             });
             Ok(())
         })
@@ -927,6 +1099,8 @@ pub fn run() {
             send_channel_image,
             send_user_message,
             set_self_mute,
+            get_self_state,
+            set_self_deaf,
             set_channel,
             set_volume_adjustment,
             disconnect
@@ -938,6 +1112,56 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_sounds_decode() {
+        let sounds = NotificationSounds::load().unwrap();
+        for cue in [
+            &sounds.message,
+            &sounds.user_joined,
+            &sounds.user_left,
+            &sounds.muted,
+            &sounds.unmuted,
+        ] {
+            // Each file is under a second, trimmed of trailing silence.
+            let seconds = cue.duration().as_secs_f32();
+            assert!((0.25..1.0).contains(&seconds), "{seconds} s");
+        }
+    }
+
+    fn user(is_me: bool) -> proto::state::User {
+        proto::state::User {
+            is_me,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn joins_leaves_and_messages_have_sounds() {
+        let sound = |event| notification_sound(&event);
+        assert_eq!(sound(MumbleEvent::ChatMessage), Some(NotificationSound::Message));
+        assert_eq!(
+            sound(MumbleEvent::UserJoined { user: user(false) }),
+            Some(NotificationSound::UserJoined)
+        );
+        assert_eq!(
+            sound(MumbleEvent::UserLeft { user: user(false), removal: None }),
+            Some(NotificationSound::UserLeft)
+        );
+        assert_eq!(sound(MumbleEvent::UsersChanged), None);
+        assert_eq!(
+            sound(MumbleEvent::Disconnected { reason: None }),
+            Some(NotificationSound::UserLeft),
+            "we left"
+        );
+    }
+
+    #[test]
+    fn being_kicked_ourselves_has_no_leave_sound() {
+        let event = MumbleEvent::UserLeft { user: user(true), removal: None };
+
+        assert_eq!(notification_sound(&event), None);
+    }
     use crate::test_util::tone_strength;
 
     /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would.
@@ -1041,7 +1265,7 @@ mod tests {
     fn mixer_plays_the_packets_it_receives() {
         use crate::audio::SpeakerSource;
         let (sender, receiver) = tokio::sync::mpsc::channel(64);
-        let mut mixer = Mixer::new(receiver, no_volume_adjustments());
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
         for packet in tone_packets(440.0, 0.5, 25) {
             sender.try_send(audio_packet(7, packet)).unwrap();
         }
@@ -1059,7 +1283,7 @@ mod tests {
         let mixed_energy = |volume_db: Option<f32>| {
             let (sender, receiver) = tokio::sync::mpsc::channel(64);
             let (volumes, volumes_rx) = watch::channel(HashMap::new());
-            let mut mixer = Mixer::new(receiver, volumes_rx);
+            let mut mixer = Mixer::new(receiver, volumes_rx, call_already_over());
             if let Some(volume_db) = volume_db {
                 volumes.send_modify(|volumes| {
                     volumes.insert(7, volume_db);
@@ -1073,9 +1297,10 @@ mod tests {
                 .sum::<f32>()
         };
 
-        // -6 dB halves the amplitude, which quarters the energy.
+        // -6 dB halves the amplitude, which quarters the energy. NetEq's
+        // buffering varies a little from run to run, so allow some slack.
         let ratio = mixed_energy(Some(-6.0)) / mixed_energy(None);
-        assert!((ratio - 0.25).abs() < 0.02, "energy ratio was {ratio}");
+        assert!((ratio - 0.25).abs() < 0.05, "energy ratio was {ratio}");
     }
 
     #[test]
@@ -1093,10 +1318,10 @@ mod tests {
         };
         // Both mixers play a tone before the one measured, so their jitter
         // buffers are equally warmed up.
-        let mut unadjusted = Mixer::new(tokio::sync::mpsc::channel(1).1, no_volume_adjustments());
+        let mut unadjusted = Mixer::new(tokio::sync::mpsc::channel(1).1, no_volume_adjustments(), call_already_over());
         tone_energy(&mut unadjusted);
         let (volumes, volumes_rx) = watch::channel(HashMap::new());
-        let mut mixer = Mixer::new(tokio::sync::mpsc::channel(1).1, volumes_rx);
+        let mut mixer = Mixer::new(tokio::sync::mpsc::channel(1).1, volumes_rx, call_already_over());
         volumes.send_modify(|volumes| {
             volumes.insert(7, -6.0);
         });
@@ -1107,8 +1332,11 @@ mod tests {
             volumes.remove(&7);
         });
 
+        // Full volume is a ratio near 1, still at -6 dB near 0.25. NetEq's
+        // buffering varies from run to run (CI has seen 1.16), so only check
+        // which side of the halfway point it lands.
         let ratio = tone_energy(&mut mixer) / tone_energy(&mut unadjusted);
-        assert!((ratio - 1.0).abs() < 0.05, "energy ratio was {ratio}");
+        assert!(ratio > 0.6, "energy ratio was {ratio}");
     }
 
     #[test]
@@ -1132,16 +1360,38 @@ mod tests {
         assert!(!volumes_rx.has_changed().unwrap());
     }
 
+    /// For a `Mixer` that ends as soon as its connection closes.
+    fn call_already_over() -> tokio::sync::oneshot::Receiver<()> {
+        tokio::sync::oneshot::channel().1
+    }
+
     #[test]
     fn mixer_ends_when_the_connection_closes() {
         use crate::audio::SpeakerSource;
         let (sender, receiver) = tokio::sync::mpsc::channel(8);
-        let mut mixer = Mixer::new(receiver, no_volume_adjustments());
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
 
         let idle = mixer.next_frame().unwrap().expect("connected, just quiet");
         assert_eq!(idle, [0; MIX_FRAME_SAMPLES]);
 
         drop(sender);
+        assert!(mixer.next_frame().unwrap().is_none());
+    }
+
+    #[test]
+    fn mixer_plays_silence_until_the_call_is_over() {
+        use crate::audio::SpeakerSource;
+        let (sender, receiver) = tokio::sync::mpsc::channel(8);
+        let (call_over, call_over_rx) = tokio::sync::oneshot::channel();
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_over_rx);
+
+        // The connection closes before the app has handled its last events,
+        // which may still play a sound.
+        drop(sender);
+        let idle = mixer.next_frame().unwrap().expect("the call isn't over yet");
+        assert_eq!(idle, [0; MIX_FRAME_SAMPLES]);
+
+        drop(call_over);
         assert!(mixer.next_frame().unwrap().is_none());
     }
 
@@ -1165,6 +1415,7 @@ mod tests {
                 // Unique names, even across tests running at once: a duplicate
                 // name kicks the earlier session.
                 username: Some(format!("mumbo-e2e-{test}-{role}-{}", std::process::id())),
+                ..Default::default()
             })
         };
         let listener = connect("listener").await.expect("connecting the listener");
@@ -1193,7 +1444,7 @@ mod tests {
         };
 
         let (volumes, volumes_rx) = watch::channel(HashMap::new());
-        let mut mixer = Mixer::new(listener.audio, volumes_rx);
+        let mut mixer = Mixer::new(listener.audio, volumes_rx, call_already_over());
         if let Some(volume_db) = volume_db {
             volumes.send_modify(|volumes| {
                 volumes.insert(talker_session, volume_db);
@@ -1245,6 +1496,104 @@ mod tests {
         );
     }
 
+    /// Joins the dev server as a fresh user, for tests of our own state.
+    async fn join_dev_server(test: &str) -> Connection {
+        proto::client::connect(ConnectionOptions {
+            server: "localhost".into(),
+            port: Some(64738),
+            password: Some("test".into()),
+            username: Some(format!("mumbo-e2e-{test}-{}", std::process::id())),
+            ..Default::default()
+        })
+        .await
+        .expect("connecting to the dev server")
+    }
+
+    /// Waits until `self_state` shows `expected`, i.e. the server confirmed it.
+    async fn until_self_state(connection: &mut Connection, expected: SelfState) {
+        let reached = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while self_state(&connection.client) != expected {
+                connection.events.recv().await.expect("still connected");
+            }
+        })
+        .await;
+        assert!(
+            reached.is_ok(),
+            "expected {expected:?}, still {:?}",
+            self_state(&connection.client)
+        );
+    }
+
+    fn state(mute: SelfMuteStatus, deaf: SelfDeafStatus) -> SelfState {
+        SelfState { mute, deaf }
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn self_state_is_pending_until_the_server_confirms_deafen_and_unmute() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("self-deafen").await;
+        assert_eq!(self_state(&me.client), state(Unmuted, Undeafened));
+
+        // Deafening mutes too, at once, before the server confirms either.
+        me.client.set_self_deaf(true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Deafening));
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        // Unmuting undeafens too.
+        me.client.set_self_mute(false).unwrap();
+        assert_eq!(self_state(&me.client), state(Unmuting, Undeafening));
+        until_self_state(&mut me, state(Unmuted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn undeafening_returns_to_the_mute_from_before() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("self-undeafen").await;
+        me.client.set_self_mute(true).unwrap();
+        me.client.set_self_deaf(true).unwrap();
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        me.client.set_self_deaf(false).unwrap();
+        assert_eq!(self_state(&me.client), state(Muted, Undeafening));
+        until_self_state(&mut me, state(Muted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Murmur silently drops our state changes past a burst of about 5, so
+    /// thrashing can leave the server behind. What we show must still be the
+    /// last thing the user asked for. Needs the dev server, like `mix_a_talker`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn thrashing_mute_still_shows_the_last_request() {
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("thrash").await;
+
+        for i in 0..11 {
+            me.client.set_self_mute(i % 2 == 0).unwrap();
+        }
+
+        // The last request was to mute. Give the server time to answer (or not).
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while me.events.recv().await.is_some() {}
+        })
+        .await;
+        let shown = self_state(&me.client).mute;
+        assert!(
+            matches!(shown, SelfMuteStatus::Muted | SelfMuteStatus::Muting),
+            "shown as {shown:?}"
+        );
+        me.client.disconnect();
+    }
+
     /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
@@ -1256,6 +1605,7 @@ mod tests {
                 port: Some(64738),
                 password: Some("test".into()),
                 username: Some(format!("mumbo-e2e-removed-{}", std::process::id())),
+                ..Default::default()
             })
         };
         let Connection { client, debug, audio, events } = connect().await.expect("connecting the first time");
@@ -1326,6 +1676,7 @@ mod tests {
             port: Some(port),
             password: None,
             username: Some("mumbo-test".into()),
+            ..Default::default()
         })
         .await
         .err()

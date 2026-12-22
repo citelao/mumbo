@@ -35,7 +35,13 @@ function emitFromRust(event: string, payload: unknown) {
 
 /** Answers the commands the app makes, like a server with nobody else on it. */
 function fakeBackend(overrides: Partial<Record<string, unknown>> = {}) {
-    const responses: Record<string, unknown> = { get_users: [], get_channels: [], get_chat_messages: [], ...overrides };
+    const responses: Record<string, unknown> = {
+        get_users: [],
+        get_channels: [],
+        get_chat_messages: [],
+        get_self_state: { mute: "Unmuted", deaf: "Undeafened" },
+        ...overrides,
+    };
     mockInvoke.mockImplementation(async (command) => responses[command]);
 }
 

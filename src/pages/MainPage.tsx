@@ -10,7 +10,8 @@ import { CheckMenuItem, Menu, MenuItem, Submenu } from "@tauri-apps/api/menu";
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { useEditor, EditorContent } from '@tiptap/react';
 import { createChatExtensions, getMessageHtml, IMAGE_MIME_TYPES, isMessageEmpty, sendImageFile } from '../chatEditor';
-import { setVolumeAdjustment } from "../invoke";
+import { getSelfState, setVolumeAdjustment } from "../invoke";
+import { coalesced } from "../helpers/coalesce";
 
 export interface MainPageProps {
     protocolLog: ProtocolLog;
@@ -21,6 +22,7 @@ export interface MainPageProps {
     /** Sends an image, as a data URL, as a message of its own. */
     onSendImage: (image: string) => void;
     onSetSelfMute: (muted: boolean) => void;
+    onSetSelfDeaf: (deafened: boolean) => void;
     onSetChannel: (channel: MumbleChannel) => void;
     onSendUserMessage: (message: string, session: number[]) => void;
 }
@@ -49,6 +51,7 @@ export function MainPage(props: MainPageProps) {
     const [channels, setChannels] = useState<Channel[]>([]);
     const [chatMessages, setChatMessages] = useState<TextMessage[]>([]);
     const [selfMuted, setSelfMuted] = useState(false);
+    const [selfDeafened, setSelfDeafened] = useState(false);
     const [isDraggingFile, setIsDraggingFile] = useState(false);
 
     // The whole page is a drop target for images, not just the editor.
@@ -86,21 +89,27 @@ export function MainPage(props: MainPageProps) {
 
     useEffect(() => {
         let stopped = false;
-        const refresh = async () => {
+        const fetchAndShow = async () => {
             try {
                 const users = await fetchUsers();
                 const channels = await fetchChannels();
                 const chatMessages = await fetchChatMessages();
+                const selfState = await getSelfState();
                 if (!stopped) {
                     setUsers(users);
                     setChannels(channels);
                     setChatMessages(chatMessages);
+                    setSelfMuted(selfState.mute === "Muted" || selfState.mute === "Muting");
+                    setSelfDeafened(selfState.deaf === "Deafened" || selfState.deaf === "Deafening");
                 }
             } catch (error) {
                 // Keep showing the last good state; the next session change retries.
                 console.error("Failed to refresh session state:", error);
             }
         };
+
+        // So an older refresh can't finish after a newer one and show stale state.
+        const refresh = coalesced(fetchAndShow);
 
         console.log("Fetching initial state...");
         refresh();
@@ -184,21 +193,32 @@ export function MainPage(props: MainPageProps) {
         void menu.popup(new LogicalPosition(event.clientX, event.clientY));
     };
 
-    const renderUser = (user: User) => (
-        <li key={user.session}
-            onContextMenu={(e) => onUserContextMenu(user, e)}
-            onDoubleClick={() => onSendUserMessage(`Hello ${user.name}!`, [user.session])}
-            className={[styles["user"], user.is_me ? styles["me"] : ""].join(" ")}>
-            <span>
-                {user.is_speaking ? "● " : "◯ "}
-                {user.name}
-            </span>
-            <span>
-                {user.self_mute || user.mute ? " muted" : ""}
-                {user.self_deaf || user.deaf ? " deafened" : ""}
-            </span>
-        </li>
-    );
+    const renderUser = (user: User) => {
+        const deafened = user.is_me ?
+            selfDeafened || user.deaf
+            : user.self_deaf || user.deaf;
+        const muted = user.is_me ?
+            selfMuted || user.mute
+            : user.self_mute || user.mute;
+        const deafened_text = deafened ? " deafened" : "";
+        const muted_text = (muted && !deafened) ? " muted" : "";
+
+        return (
+            <li key={user.session}
+                onContextMenu={(e) => onUserContextMenu(user, e)}
+                onDoubleClick={() => onSendUserMessage(`Hello ${user.name}!`, [user.session])}
+                className={[styles["user"], user.is_me ? styles["me"] : ""].join(" ")}>
+                <span>
+                    {user.is_speaking ? "● " : "◯ "}
+                    {user.name}
+                </span>
+                <span>
+                    {muted_text}
+                    {deafened_text}
+                </span>
+            </li>
+        );
+    }
 
     const onChannelContextMenu = async (
         channel: MumbleChannel,
@@ -267,6 +287,14 @@ export function MainPage(props: MainPageProps) {
         content: '',
     });
 
+    const setMute = (muted: boolean) => {
+        props.onSetSelfMute(muted);
+    };
+
+    const setDeaf = (deafened: boolean) => {
+        props.onSetSelfDeaf(deafened);
+    };
+
     return (
         <>
             <main className={[styles.container, "container"].join(" ")} data-drop-target={isDraggingFile || undefined}>
@@ -278,11 +306,17 @@ export function MainPage(props: MainPageProps) {
                     </section>
                     <menu>
                         <button type="button" onClick={() => {
-                            props.onSetSelfMute(!selfMuted);
-                            setSelfMuted(!selfMuted);
+                            setMute(!selfMuted);
                         }}>
                             {selfMuted ? "Unmute" : "Mute"}
                         </button>
+
+                        <button type="button" onClick={() => {
+                            setDeaf(!selfDeafened);
+                        }}>
+                            {selfDeafened ? "Undeafen" : "Deafen"}
+                        </button>
+
                         <button type="button" onClick={props.onDisconnect}>
                             Disconnect
                         </button>
