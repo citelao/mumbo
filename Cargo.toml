@@ -25,7 +25,3 @@ simd-adler32 = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }
 data-url = { opt-level = 3 }
 base64 = { opt-level = 3 }
-
-# PROTOTYPE, don't commit: builds against the local join/leave events branch.
-[patch."https://github.com/citelao/mumbo-sdk"]
-mumbo-sdk = { path = "../mumbo-sdk/.claude/worktrees/user-join-leave-events" }
