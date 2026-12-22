@@ -1,6 +1,5 @@
 <center>
-
-![Mumbo icon](./src-tauri/icons/128x128.png)
+<img src="./assets/rounded_icon.png" width="400" height="400" />
 </center>
 
 # Mumbo
