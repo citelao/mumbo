@@ -655,6 +655,18 @@ async fn connect_internal(
                 forget_departed_users(&event_volumes, present.iter().map(|user| user.session));
             }
 
+            // Play notification cues.
+            let state = app.state::<AppState>();
+            match event {
+                MumbleEvent::ChatMessage => {
+                    state.audio_module.play_cue(state.sounds.get(NotificationSound::Message), audio::PlayBehavior::default());
+                }
+                // MumbleEvent::Disconnected{ reason: _ } => {
+                //     state.audio_module.play_cue(state.sounds.get(NotificationSound::UserLeft), audio::PlayBehavior::default());
+                // }
+                _ => {}
+            }
+
             // TODO: a useful payload.
             let _ = app.emit("session-changed", event);
 
