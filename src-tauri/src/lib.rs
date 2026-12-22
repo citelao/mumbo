@@ -312,6 +312,15 @@ fn send_user_message(state: tauri::State<'_, AppState>, message: String, session
 fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
         connection.client.set_self_mute(muted).map_err(|e| e.to_string())?;
+        state.sounds.play(
+            &state.audio_module,
+            if muted {
+                NotificationSound::Muted
+            } else {
+                NotificationSound::Unmuted
+            },
+            audio::PlayBehavior::Overlap,
+        );
 
         // Manually emit a session-changed event to notify listeners of the mute status change.
         let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
@@ -387,6 +396,8 @@ enum NotificationSound {
     Message,
     UserJoined,
     UserLeft,
+    Muted,
+    Unmuted,
 }
 
 /// The notification sounds, decoded at startup.
@@ -394,6 +405,8 @@ struct NotificationSounds {
     message: audio::Cue,
     user_joined: audio::Cue,
     user_left: audio::Cue,
+    muted: audio::Cue,
+    unmuted: audio::Cue,
 }
 
 impl NotificationSounds {
@@ -402,6 +415,8 @@ impl NotificationSounds {
             message: audio::Cue::from_mp3(include_bytes!("../../assets/sound_message.mp3"))?,
             user_joined: audio::Cue::from_mp3(include_bytes!("../../assets/sound_join.mp3"))?,
             user_left: audio::Cue::from_mp3(include_bytes!("../../assets/sound_leave.mp3"))?,
+            muted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_mute.mp3"))?,
+            unmuted: audio::Cue::from_mp3(include_bytes!("../../assets/sound_unmute.mp3"))?,
         })
     }
 
@@ -410,6 +425,8 @@ impl NotificationSounds {
             NotificationSound::Message => &self.message,
             NotificationSound::UserJoined => &self.user_joined,
             NotificationSound::UserLeft => &self.user_left,
+            NotificationSound::Muted => &self.muted,
+            NotificationSound::Unmuted => &self.unmuted,
         }
     }
 
@@ -635,6 +652,7 @@ async fn connect_internal(
 
     // Owned by the events task below, so the Windows "call" ends with the connection.
     let mute_client = client.clone();
+    let mute_app = app.clone();
     let mut universal_muter = match UniversalMuter::new(move |muted| {
         // Windows may report a press that matches what we already asked for
         // (e.g. echoing a confirmation), so only act on real changes.
@@ -647,7 +665,18 @@ async fn connect_internal(
         }
         if let Err(e) = mute_client.set_self_mute(muted) {
             log::warn!("Universal mute couldn't change mute: {e}");
+            return;
         }
+        let state = mute_app.state::<AppState>();
+        state.sounds.play(
+            &state.audio_module,
+            if muted {
+                NotificationSound::Muted
+            } else {
+                NotificationSound::Unmuted
+            },
+            audio::PlayBehavior::Overlap,
+        );
     }) {
         Ok(muter) => Some(muter),
         Err(e) => {
@@ -1067,7 +1096,13 @@ mod tests {
     #[test]
     fn notification_sounds_decode() {
         let sounds = NotificationSounds::load().unwrap();
-        for cue in [&sounds.message, &sounds.user_joined, &sounds.user_left] {
+        for cue in [
+            &sounds.message,
+            &sounds.user_joined,
+            &sounds.user_left,
+            &sounds.muted,
+            &sounds.unmuted,
+        ] {
             // Each file is under a second, trimmed of trailing silence.
             let seconds = cue.duration().as_secs_f32();
             assert!((0.25..1.0).contains(&seconds), "{seconds} s");
