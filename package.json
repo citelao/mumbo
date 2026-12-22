@@ -17,7 +17,8 @@
     "mumble:up": "podman compose -f dev/mumble-server/compose.yaml up -d",
     "mumble:down": "podman compose -f dev/mumble-server/compose.yaml down",
     "mumble:logs": "podman compose -f dev/mumble-server/compose.yaml logs -f",
-    "sync:fixtures": "node scripts/sync-fixtures.mjs"
+    "sync:fixtures": "node scripts/sync-fixtures.mjs",
+    "generate:icons": "node scripts/generate-icons.mts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -47,6 +48,7 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",

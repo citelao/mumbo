@@ -1,0 +1,5 @@
+{
+  "default": "rounded_icon.png",
+  "bg_color": "#CE8FE4",
+  "android_fg": "android_icon.svg"
+}
