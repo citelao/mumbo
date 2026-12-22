@@ -5,6 +5,7 @@ use std::sync::Arc;
 use mumbo_sdk::state::MumbleEvent;
 use mumbo_sdk as proto;
 use mumbo_sdk::client::{Connection, ConnectionOptions, SelfDeafStatus, SelfMuteStatus};
+use serde::Deserialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tauri_plugin_log::fern::colors::ColoredLevelConfig;
@@ -137,6 +138,7 @@ fn disconnect_reason(removal: Option<DisconnectReason>, sdk_reason: Option<Strin
 struct AppState {
     connection: std::sync::Mutex<Option<MumbleConnection>>,
     audio_module: audio::AudioModule,
+    sounds: NotificationSounds,
 }
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -378,6 +380,38 @@ fn set_volume_adjustment(app: AppHandle, state: tauri::State<'_, AppState>, sess
         return Err("No active connection".into());
     }
     Ok(())
+}
+
+#[derive(Deserialize, Debug, Clone)]
+enum NotificationSound {
+    Message,
+    UserJoined,
+    UserLeft,
+}
+
+/// The notification sounds, decoded at startup.
+struct NotificationSounds {
+    message: audio::Cue,
+    user_joined: audio::Cue,
+    user_left: audio::Cue,
+}
+
+impl NotificationSounds {
+    fn load() -> Result<Self, audio::AudioError> {
+        Ok(Self {
+            message: audio::Cue::from_mp3(include_bytes!("../../assets/sound_message.mp3"))?,
+            user_joined: audio::Cue::from_mp3(include_bytes!("../../assets/sound_join.mp3"))?,
+            user_left: audio::Cue::from_mp3(include_bytes!("../../assets/sound_leave.mp3"))?,
+        })
+    }
+
+    fn get(&self, sound: NotificationSound) -> &audio::Cue {
+        match sound {
+            NotificationSound::Message => &self.message,
+            NotificationSound::UserJoined => &self.user_joined,
+            NotificationSound::UserLeft => &self.user_left,
+        }
+    }
 }
 
 /// Forwards debug messages until the connection closes. A consumer that falls
@@ -943,6 +977,7 @@ pub fn run() {
             app.manage(AppState {
                 connection: Default::default(),
                 audio_module,
+                sounds: NotificationSounds::load()?,
             });
             Ok(())
         })
@@ -981,6 +1016,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_sounds_decode() {
+        let sounds = NotificationSounds::load().unwrap();
+        for cue in [&sounds.message, &sounds.user_joined, &sounds.user_left] {
+            // Each file is under a second, trimmed of trailing silence.
+            let seconds = cue.duration().as_secs_f32();
+            assert!((0.25..1.0).contains(&seconds), "{seconds} s");
+        }
+    }
     use crate::test_util::tone_strength;
 
     /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would.
