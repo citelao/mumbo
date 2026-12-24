@@ -1,0 +1,21 @@
+[package]
+name = "mumbo-ffi"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["staticlib", "lib"] # Xcode links the staticlib
+
+[[bin]]
+name = "uniffi-bindgen"
+required-features = ["bindgen"]
+
+[features]
+# Only for generating the Swift code, on the Mac; the app doesn't need it.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+mumbo-sdk.workspace = true
+thiserror = "2"
+tokio = { version = "1", features = ["rt"] }
+uniffi = { version = "0.33", features = ["tokio"] }
