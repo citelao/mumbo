@@ -308,22 +308,38 @@ fn send_user_message(state: tauri::State<'_, AppState>, message: String, session
         .map_err(|e| e.to_string())
 }
 
+/// Request a mute status change. This instantly sets the local mute state (e.g.
+/// stops sending audio), while requesting the server update its state too.
+///
+/// If unmuting while deafened, this will undeafen as well.
+/// Ignores requests to set the mute status to its current value.
+fn request_self_mute<R: tauri::Runtime>(app: &AppHandle<R>, client: &proto::client::MumbleClient, muted: bool) -> Result<(), proto::client::MumbleConnectionError> {
+    if client.is_self_muted() == muted {
+        return Ok(());
+    }
+
+    client.set_self_mute(muted)?;
+
+    let state = app.state::<AppState>();
+    state.sounds.play(
+        &state.audio_module,
+        if muted {
+            NotificationSound::Muted
+        } else {
+            NotificationSound::Unmuted
+        },
+        audio::PlayBehavior::Overlap,
+    );
+    // Manually emit a session-changed event to notify listeners of the mute status change.
+    let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+
+    Ok(())
+}
+
 #[tauri::command]
 fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_mute(muted).map_err(|e| e.to_string())?;
-        state.sounds.play(
-            &state.audio_module,
-            if muted {
-                NotificationSound::Muted
-            } else {
-                NotificationSound::Unmuted
-            },
-            audio::PlayBehavior::Overlap,
-        );
-
-        // Manually emit a session-changed event to notify listeners of the mute status change.
-        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+        request_self_mute(&app, &connection.client, muted).map_err(|e| e.to_string())?;
         Ok(())
     } else {
         Err("No active connection".into())
@@ -674,29 +690,9 @@ async fn connect_internal(
     let mute_client = client.clone();
     let mute_app = app.clone();
     let mut universal_muter = match UniversalMuter::new(move |muted| {
-        // Windows may report a press that matches what we already asked for
-        // (e.g. echoing a confirmation), so only act on real changes.
-        let already_requested = matches!(
-            mute_client.self_mute_status(),
-            SelfMuteStatus::Muting | SelfMuteStatus::Muted
-        );
-        if already_requested == muted {
-            return;
-        }
-        if let Err(e) = mute_client.set_self_mute(muted) {
+        request_self_mute(&mute_app, &mute_client, muted).unwrap_or_else(|e| {
             log::warn!("Universal mute couldn't change mute: {e}");
-            return;
-        }
-        let state = mute_app.state::<AppState>();
-        state.sounds.play(
-            &state.audio_module,
-            if muted {
-                NotificationSound::Muted
-            } else {
-                NotificationSound::Unmuted
-            },
-            audio::PlayBehavior::Overlap,
-        );
+        });
     }) {
         Ok(muter) => Some(muter),
         Err(e) => {
