@@ -14,9 +14,13 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+    
+    "ios:generate": "./ios/build-rust.sh && cd ios && xcodegen generate --use-cache",
+
     "mumble:up": "podman compose -f dev/mumble-server/compose.yaml up -d",
     "mumble:down": "podman compose -f dev/mumble-server/compose.yaml down",
     "mumble:logs": "podman compose -f dev/mumble-server/compose.yaml logs -f",
+
     "sync:fixtures": "node scripts/sync-fixtures.mjs",
     "generate:icons": "node scripts/generate-icons.mts"
   },
