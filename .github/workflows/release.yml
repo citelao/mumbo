@@ -65,6 +65,12 @@ jobs:
         with:
           key: ${{ matrix.os }}
 
+      # Tauri silently skips Icon Composer icons on Xcode < 26, and this runner
+      # defaults to 16.4.
+      - name: Use Xcode 26 (Intel macOS)
+        if: matrix.os == 'macos-15-intel'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+
       # Bash on every OS: Windows' default PowerShell can swallow the `--`.
       - if: runner.os != 'macOS'
         run: npx tauri build --bundles ${{ matrix.bundles }} -- --locked
@@ -116,6 +122,8 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           xcrun stapler validate "$app"
           spctl --assess --type execute --verbose "$app"
+          # Tauri skips the Icon Composer icon without failing if Xcode is too old.
+          test -f "$app/Contents/Resources/Assets.car"
 
       # Collect installers under a flat, arch-tagged name so the release job
       # can upload them without clashing (e.g. two macOS builds).
