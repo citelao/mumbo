@@ -1564,6 +1564,135 @@ mod tests {
         me.client.disconnect();
     }
 
+    /// An app that isn't shown, for what a mute request does besides telling
+    /// the server. The counter is how many times the UI was told to refresh.
+    fn app_counting_refreshes() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let app = tauri::test::mock_app();
+        app.manage(AppState {
+            connection: Default::default(),
+            audio_module: audio::AudioModule::new(Default::default()).unwrap(),
+            sounds: NotificationSounds::load().unwrap(),
+        });
+        let refreshes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = refreshes.clone();
+        app.listen("session-changed", move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        (app, refreshes)
+    }
+
+    /// How many (mute, unmute) sounds have started. None finish in these
+    /// tests, because no call is playing them.
+    fn mute_sounds(app: &tauri::App<tauri::test::MockRuntime>) -> (usize, usize) {
+        let state = app.state::<AppState>();
+        (
+            state.audio_module.times_started(&state.sounds.muted),
+            state.audio_module.times_started(&state.sounds.unmuted),
+        )
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn a_mute_request_shows_and_sounds_before_the_server_confirms() {
+        use SelfDeafStatus::Undeafened;
+        use SelfMuteStatus::*;
+        use std::sync::atomic::Ordering::SeqCst;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("request-mute").await;
+        let (app, refreshes) = app_counting_refreshes();
+
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Undeafened));
+        assert_eq!(mute_sounds(&app), (1, 0));
+        assert_eq!(refreshes.load(SeqCst), 1);
+        until_self_state(&mut me, state(Muted, Undeafened)).await;
+
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(self_state(&me.client), state(Unmuting, Undeafened));
+        assert_eq!(mute_sounds(&app), (1, 1));
+        assert_eq!(refreshes.load(SeqCst), 2);
+        until_self_state(&mut me, state(Unmuted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Windows echoes our own mutes back as requests, before or after the
+    /// server confirms them. Needs the dev server, like `mix_a_talker`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn repeating_a_mute_request_does_nothing_whether_muting_or_muted() {
+        use SelfDeafStatus::Undeafened;
+        use SelfMuteStatus::*;
+        use std::sync::atomic::Ordering::SeqCst;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("repeat-mute").await;
+        let (app, refreshes) = app_counting_refreshes();
+
+        // Already unmuted.
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(mute_sounds(&app), (0, 0));
+
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Undeafened));
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(mute_sounds(&app), (1, 0), "repeated while muting");
+
+        until_self_state(&mut me, state(Muted, Undeafened)).await;
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(mute_sounds(&app), (1, 0), "repeated once muted");
+        assert_eq!(refreshes.load(SeqCst), 1);
+        me.client.disconnect();
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn unmuting_while_still_muting_ends_up_unmuted() {
+        use SelfDeafStatus::Undeafened;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("cancel-mute").await;
+        let (app, _) = app_counting_refreshes();
+
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Undeafened));
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(mute_sounds(&app), (1, 1));
+
+        // Let the server answer both. It'd be left `Unmuting` if the server
+        // had only heard about the mute.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while me.events.recv().await.is_some() {}
+        })
+        .await;
+        assert_eq!(self_state(&me.client), state(Unmuted, Undeafened));
+        me.client.disconnect();
+    }
+
+    /// Even if we were muted before deafening, which undeafening alone would
+    /// return to. Needs the dev server, like `mix_a_talker`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn requesting_unmute_while_deafened_undeafens_too() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("unmute-deafened").await;
+        let (app, _) = app_counting_refreshes();
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        me.client.set_self_deaf(true).unwrap();
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(self_state(&me.client), state(Unmuting, Undeafening));
+        assert_eq!(mute_sounds(&app), (1, 1));
+        until_self_state(&mut me, state(Unmuted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
     /// Murmur silently drops our state changes past a burst of about 5, so
     /// thrashing can leave the server behind. What we show must still be the
     /// last thing the user asked for. Needs the dev server, like `mix_a_talker`.

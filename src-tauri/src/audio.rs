@@ -518,6 +518,13 @@ impl AudioModule {
         start_cue(&mut self.cues.lock().unwrap(), cue, behavior);
     }
 
+    /// How many times `cue` has started and not yet finished.
+    #[cfg(test)]
+    pub fn times_started(&self, cue: &Cue) -> usize {
+        let cues = self.cues.lock().unwrap();
+        cues.iter().filter(|playing| Arc::ptr_eq(&playing.samples, &cue.0)).count()
+    }
+
     pub fn noise_suppression(&self) -> tokio::sync::watch::Receiver<bool> {
         self.noise_suppression.subscribe()
     }
