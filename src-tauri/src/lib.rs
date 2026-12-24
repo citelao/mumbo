@@ -865,6 +865,11 @@ impl Speaker {
         let mut neteq = neteq::NetEq::new(neteq::NetEqConfig {
             sample_rate: OUTPUT_SAMPLE_RATE,
             channels: 1,
+            // Until NetEq has measured jitter for 500 ms, it aims to buffer as
+            // much as it's allowed to: 2 s by default. It then holds back the
+            // start of a new speaker's 10 ms packets, so a word shorter than that
+            // goes unheard. The cost of a cap is absorbing less jitter.
+            max_delay_ms: 100,
             ..Default::default()
         })
         .map_err(Error::other)?;
@@ -1166,7 +1171,16 @@ mod tests {
 
     /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would.
     fn tone_packets(frequency: f32, amplitude: f32, packets: usize) -> Vec<Vec<u8>> {
-        const PACKET_SAMPLES: usize = 960;
+        tone_packets_of(OUTPUT_SAMPLE_RATE as usize / 50, frequency, amplitude, packets)
+    }
+
+    /// `tone_packets`, with `packet_samples` in each packet.
+    fn tone_packets_of(
+        packet_samples: usize,
+        frequency: f32,
+        amplitude: f32,
+        packets: usize,
+    ) -> Vec<Vec<u8>> {
         let mut encoder = opus::Encoder::new(
             OUTPUT_SAMPLE_RATE,
             opus::Channels::Mono,
@@ -1175,9 +1189,9 @@ mod tests {
         .unwrap();
         (0..packets)
             .map(|packet| {
-                let pcm: Vec<f32> = (0..PACKET_SAMPLES)
+                let pcm: Vec<f32> = (0..packet_samples)
                     .map(|i| {
-                        let t = (packet * PACKET_SAMPLES + i) as f32 / OUTPUT_SAMPLE_RATE as f32;
+                        let t = (packet * packet_samples + i) as f32 / OUTPUT_SAMPLE_RATE as f32;
                         (t * frequency * std::f32::consts::TAU).sin() * amplitude
                     })
                     .collect();
@@ -1275,6 +1289,37 @@ mod tests {
             .sum();
 
         assert!(total > 500.0, "mix was nearly silent: energy {total}");
+    }
+
+    /// Someone's first word can be shorter than NetEq takes to measure the
+    /// network, but must still be heard. The packets are 10 ms, as mumbo sends;
+    /// NetEq doesn't wait before playing longer ones. In real time, because
+    /// NetEq times packets by the wall clock.
+    #[test]
+    fn a_short_first_word_is_heard_promptly() {
+        use crate::audio::SpeakerSource;
+        use std::time::{Duration, Instant};
+        let (sender, receiver) = tokio::sync::mpsc::channel(64);
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
+        let mut word = tone_packets_of(MIX_FRAME_SAMPLES, 440.0, 0.5, 30).into_iter(); // 300 ms
+
+        let start = Instant::now();
+        let mut heard_at = None;
+        for frame in 0..100 {
+            if let Some(packet) = word.next() {
+                sender.try_send(audio_packet(7, packet)).unwrap();
+            }
+            let mixed = mixer.next_frame().unwrap().expect("still connected");
+            if mixed.iter().any(|sample| sample.unsigned_abs() > 1000) {
+                heard_at = Some(frame * 10);
+                break;
+            }
+            let next = start + Duration::from_millis((frame + 1) * 10);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+
+        let heard_at = heard_at.expect("the word was never heard within a second");
+        assert!(heard_at <= 200, "first heard after {heard_at} ms");
     }
 
     #[test]
