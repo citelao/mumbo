@@ -63,6 +63,7 @@ struct User: Identifiable {
     var id = UUID()
     var name: String
     var channelId: UInt32
+    var isSelf = false
     var isSpeaking = false
     var isMuted = false
     var isDeafened = false
@@ -91,7 +92,18 @@ struct ChannelRow: View {
             }
         } label: {
             Label(channel.name, systemImage: "number")
+                .fontWeight(containsSelf ? .bold : nil)
         }
+    }
+
+    /// Whether we're in this channel or anywhere below it.
+    private var containsSelf: Bool {
+        var id = users.first(where: \.isSelf)?.channelId
+        while let current = id {
+            if current == channel.id { return true }
+            id = channels.first { $0.id == current }?.parent
+        }
+        return false
     }
 }
 
@@ -103,6 +115,7 @@ struct UserRow: View {
         HStack {
             Label {
                 Text(user.name)
+                    .fontWeight(user.isSelf ? .bold : nil)
             } icon: {
                 Image(systemName: user.isSpeaking ? "person.fill" : "person")
                     .foregroundStyle(user.isSpeaking ? Color.green : Color.accentColor)
@@ -142,7 +155,7 @@ struct ConversationView: View {
     var serverName: String
 
     var users: [User] = [
-        User(name: "Ben", channelId: 1),
+        User(name: "Ben", channelId: 1, isSelf: true),
         User(name: "Frend", channelId: 1, isSpeaking: true),
         User(name: "Quiet Frend", channelId: 1, isMuted: true),
         User(name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", channelId: 2, isMuted: true),
