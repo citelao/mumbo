@@ -63,7 +63,9 @@ struct User: Identifiable {
     var id = UUID()
     var name: String
     var channelId: UInt32
-    var isSpeaking: Bool
+    var isSpeaking = false
+    var isMuted = false
+    var isDeafened = false
 }
 
 struct Channel: Identifiable {
@@ -97,14 +99,42 @@ struct UserRow: View {
     var user: User
 
     var body: some View {
-        Label {
-            Text(user.name)
-        } icon: {
-            Image(systemName: user.isSpeaking ? "person.fill" : "person")
-                .foregroundStyle(user.isSpeaking ? Color.green : Color.accentColor)
+        // Not LabeledContent, which moves the status icon below long names.
+        HStack {
+            Label {
+                Text(user.name)
+            } icon: {
+                Image(systemName: user.isSpeaking ? "person.fill" : "person")
+                    .foregroundStyle(user.isSpeaking ? Color.green : Color.accentColor)
+            }
+
+            Spacer()
+
+            // Deafened people are muted too, so only show the stronger state.
+            Group {
+                if user.isDeafened {
+                    Image(systemName: deafenedIcon)
+                } else if user.isMuted {
+                    Image(systemName: "mic.slash.fill")
+                }
+            }
+            .foregroundStyle(.secondary)
         }
-        // The icon is the only visual cue, so say it for VoiceOver.
-        .accessibilityValue(user.isSpeaking ? "Speaking" : "")
+        // The icons are the only visual cues, so say them for VoiceOver.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(user.name)
+        .accessibilityValue(status)
+    }
+
+    private var deafenedIcon: String {
+        // headphones.slash is new in iOS 18; a missing symbol would show nothing.
+        if #available(iOS 18, *) { "headphones.slash" } else { "speaker.slash.fill" }
+    }
+
+    private var status: String {
+        if user.isDeafened { return "Deafened" }
+        if user.isMuted { return "Muted" }
+        return user.isSpeaking ? "Speaking" : ""
     }
 }
 
@@ -112,9 +142,12 @@ struct ConversationView: View {
     var serverName: String
 
     var users: [User] = [
-        User(name: "Ben", channelId: 1, isSpeaking: false),
+        User(name: "Ben", channelId: 1),
         User(name: "Frend", channelId: 1, isSpeaking: true),
-        User(name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", channelId: 2, isSpeaking: false)
+        User(name: "Quiet Frend", channelId: 1, isMuted: true),
+        User(name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", channelId: 2, isMuted: true),
+        User(name: "Chatty Frend", channelId: 2, isSpeaking: true),
+        User(name: "Sleepy Frend", channelId: 3, isMuted: true, isDeafened: true)
     ]
 
     var channels: [Channel] = [
