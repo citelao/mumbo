@@ -27,39 +27,34 @@ struct MainMenu: View {
 
 struct AddServerView: View {
     var body: some View {
-        VStack {
-            Text("Connect to Server")
-                .font(.largeTitle)
-
+        NavigationStack {
             Form {
                 Section {
                     LabeledContent("URL") {
                         TextField("localhost:64738", text: .constant(""))
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
                     }
 
                     LabeledContent("Password") {
                         SecureField("Required", text: .constant(""))
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
                     }
                 } footer: {
                     Text("Connects to port :64738 if none is specified.")
-                        .foregroundStyle(.secondary)
                 }
 
                 Section {
                     LabeledContent("Username") {
                         TextField("cool_user", text: .constant(""))
-                            .textFieldStyle(RoundedBorderTextFieldStyle())
+                    }
+                }
+
+                Section {
+                    Button("Connect to server") {
+                        // Connect to server.
                     }
                 }
             }
-
-            Spacer()
-
-            Button("Connect to server") {
-                // Connect to server.
-            }
+            .multilineTextAlignment(.trailing)
+            .navigationTitle("Connect to server")
         }
     }
 }
@@ -71,6 +66,8 @@ struct User: Identifiable {
 }
 
 struct ConversationView: View {
+    var serverName: String
+
     var users: [User] = [
         User(name: "Ben", isSpeaking: false),
         User(name: "Frend", isSpeaking: true),
@@ -78,52 +75,33 @@ struct ConversationView: View {
     ]
 
     var body: some View {
-        VStack {
-            Text("Conversation")
-                .font(.largeTitle)
-
+        NavigationStack {
             List(users) { user in
-                HStack {
-                    Text(user.name)
+                LabeledContent(user.name) {
                     if user.isSpeaking {
-                        Spacer()
                         Text("Speaking")
-                            .foregroundColor(.green)
+                            .foregroundStyle(.green)
                     }
                 }
             }
+            .navigationTitle("\(serverName)")
+            .toolbar {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Mute", systemImage: "mic.slash") {
+                        // Mute action
+                    }
+                    Button("Deafen", systemImage: "headphones") {
+                        // Deafen action
+                    }
 
-            Spacer()
+                    Spacer()
 
-            // Action menu:
-            // Mute, deafen, disconnect
-            // Icons for each
-            HStack {
-                Button(action: {
-                    // Mute action
-                }) {
-                    // Bigger icon for visibility
-                    Image(systemName: "mic.slash")
-                        .font(.title)
-
-                }
-                Button(action: {
-                    // Deafen action
-                }) {
-                    Image(systemName: "headphones")
-                        .font(.title)
-                }
-
-                Spacer()
-
-                Button(action: {
-                    // Disconnect action
-                }) {
-                    Image(systemName: "phone.down")
-                        .font(.title)
+                    Button("Disconnect", systemImage: "phone.down", role: .destructive) {
+                        // Disconnect action
+                    }
+                    .tint(.red)
                 }
             }
-                .padding()
         }
     }
 }
@@ -137,5 +115,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView()
+    ConversationView(serverName: "WarmItUp")
 }
