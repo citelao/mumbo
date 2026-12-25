@@ -62,27 +62,72 @@ struct AddServerView: View {
 struct User: Identifiable {
     var id = UUID()
     var name: String
+    var channelId: UInt32
     var isSpeaking: Bool
+}
+
+struct Channel: Identifiable {
+    var id: UInt32
+    var parent: UInt32?
+    var name: String
+}
+
+/// A channel, with its users and then its subchannels nested inside.
+struct ChannelRow: View {
+    var channel: Channel
+    var channels: [Channel]
+    var users: [User]
+    @State private var isExpanded = true
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            ForEach(users.filter { $0.channelId == channel.id }) { user in
+                UserRow(user: user)
+            }
+            ForEach(channels.filter { $0.parent == channel.id }) { child in
+                ChannelRow(channel: child, channels: channels, users: users)
+            }
+        } label: {
+            Label(channel.name, systemImage: "number")
+        }
+    }
+}
+
+struct UserRow: View {
+    var user: User
+
+    var body: some View {
+        LabeledContent {
+            if user.isSpeaking {
+                Text("Speaking")
+                    .foregroundStyle(.green)
+            }
+        } label: {
+            Label(user.name, systemImage: "person")
+        }
+    }
 }
 
 struct ConversationView: View {
     var serverName: String
 
     var users: [User] = [
-        User(name: "Ben", isSpeaking: false),
-        User(name: "Frend", isSpeaking: true),
-        User(name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", isSpeaking: false)
+        User(name: "Ben", channelId: 1, isSpeaking: false),
+        User(name: "Frend", channelId: 1, isSpeaking: true),
+        User(name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", channelId: 2, isSpeaking: false)
+    ]
+
+    var channels: [Channel] = [
+        Channel(id: 0, parent: nil, name: "Root"),
+        Channel(id: 1, parent: 0, name: "Games"),
+        Channel(id: 2, parent: 1, name: "Team A"),
+        Channel(id: 3, parent: 0, name: "AFK")
     ]
 
     var body: some View {
         NavigationStack {
-            List(users) { user in
-                LabeledContent(user.name) {
-                    if user.isSpeaking {
-                        Text("Speaking")
-                            .foregroundStyle(.green)
-                    }
-                }
+            List(channels.filter { $0.parent == nil }) { root in
+                ChannelRow(channel: root, channels: channels, users: users)
             }
             .navigationTitle("\(serverName)")
             .toolbar {
