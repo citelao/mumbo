@@ -97,14 +97,14 @@ struct UserRow: View {
     var user: User
 
     var body: some View {
-        LabeledContent {
-            if user.isSpeaking {
-                Text("Speaking")
-                    .foregroundStyle(.green)
-            }
-        } label: {
-            Label(user.name, systemImage: "person")
+        Label {
+            Text(user.name)
+        } icon: {
+            Image(systemName: user.isSpeaking ? "person.fill" : "person")
+                .foregroundStyle(user.isSpeaking ? Color.green : Color.accentColor)
         }
+        // The icon is the only visual cue, so say it for VoiceOver.
+        .accessibilityValue(user.isSpeaking ? "Speaking" : "")
     }
 }
 
