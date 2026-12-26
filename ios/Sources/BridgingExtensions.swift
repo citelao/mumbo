@@ -14,3 +14,12 @@ extension User {
 extension Channel: Identifiable {
     public var id: UInt32 { channelId }
 }
+
+extension SessionError {
+    /// The message to show people; `localizedDescription` is a debug string.
+    var reason: String {
+        switch self {
+        case .Rejected(let reason), .Failed(let reason): reason
+        }
+    }
+}

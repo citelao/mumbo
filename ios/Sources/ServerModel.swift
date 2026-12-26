@@ -2,45 +2,27 @@ import Observation
 
 @MainActor @Observable
 final class ServerModel {
-    private(set) var session: Session?
-    
-    private(set) var users: [User] = []
-    private(set) var channels: [Channel] = []
-    
-    func connect(server: String, port: UInt16?, password: String?, username: String) async throws {
-        session = try await Session.connect(server: server, port: port, password: password, username: username, listener: Listener(model: self))
-        refresh()
-    }
-    
-    func disconnect() {
-        session?.disconnect()
-    }
-    
-    fileprivate func refresh() {
-        // TODO: better sorting
-        users = session!.users().sorted { $0.session < $1.session }
-        channels = session!.channels().sorted { $0.channelId < $1.channelId }
-    }
-    
-    fileprivate func ended() {
-        session = nil
-        users = []
-        channels = []
-    }
-}
+    /// Stays after we're dropped, so we can say why, until that's dismissed.
+    private(set) var connection: ServerConnection?
 
-private final class Listener: SessionListener {
-    private weak let model: ServerModel?
-    
-    init(model: ServerModel) {
-        self.model = model
+    private let openSession: OpenSession
+
+    init(openSession: @escaping OpenSession = openRealSession) {
+        self.openSession = openSession
     }
-    
-    func changed() {
-        Task { @MainActor [model] in model?.refresh() }
+
+    func connect(_ login: ServerLogin) async throws {
+        connection = try await ServerConnection.open(login, with: openSession)
     }
-    
-    func ended(reason: String?) {
-        Task { @MainActor [model] in model?.ended() }
+
+    func disconnect() {
+        connection?.disconnect()
+        connection = nil
+    }
+
+    /// Whether we lost the connection without choosing to. Set to `false` to dismiss.
+    var wasDropped: Bool {
+        get { connection?.endReason != nil }
+        set { if !newValue { connection = nil } }
     }
 }

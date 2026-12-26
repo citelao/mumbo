@@ -21,35 +21,31 @@ struct ServerLogin {
 typealias ConnectAction = (ServerLogin) async throws -> Void
 
 struct RootView: View {
-    var model: ServerModel
-    
+    @Bindable var model: ServerModel
+
     var body: some View {
-        if model.session != nil {
-            // TODO
-            VStack {
-                // TODO: server name
-                // TODO: update users & channels
+        Group {
+            if let connection = model.connection, connection.endReason == nil {
                 ConversationView(
-                    serverName: "Mumbo",
-                    users: model.users,
-                    channels: model.channels)
-                Button("Disconnect") {
-                    model.disconnect()
-                }
+                    serverName: connection.serverName,
+                    users: connection.users,
+                    channels: connection.channels,
+                    onDisconnect: model.disconnect)
+            } else {
+                MainMenu(onConnect: model.connect)
             }
-        } else {
-            MainMenu(onConnect: connect)
         }
-    }
-    
-    private func connect(_ login: ServerLogin) async throws {
-        try await model.connect(server: login.server, port: login.port, password: login.password, username: login.username)
+        .alert("Disconnected", isPresented: $model.wasDropped, presenting: model.connection?.endReason) { _ in
+            Button("OK") {}
+        } message: { reason in
+            Text(reason)
+        }
     }
 }
 
 struct MainMenu: View {
     var onConnect: ConnectAction
-    
+
     var body: some View {
         NavigationStack {
             Text("mumbo")
@@ -68,20 +64,23 @@ struct MainMenu: View {
 
 struct AddServerView: View {
     var onConnect: ConnectAction
-    
+
     @State private var server = ""
     @State private var password = ""
     @State private var username = ""
-    
+
     @State private var isConnecting = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
         Form {
             // TODO: remember
             Section {
                 LabeledContent("URL") {
                     TextField("localhost:64738", text: $server)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
 
                 LabeledContent("Password") {
@@ -94,6 +93,8 @@ struct AddServerView: View {
             Section {
                 LabeledContent("Username") {
                     TextField("cool_user", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                 }
             }
 
@@ -101,25 +102,36 @@ struct AddServerView: View {
                 Button("Connect to server") {
                     Task { await connect() }
                 }
+                .disabled(isConnecting || server.isEmpty || username.isEmpty)
             } footer: {
                 if let errorMessage {
                     Text(errorMessage)
                         .foregroundStyle(.red)
+                        .multilineTextAlignment(.leading)
                 }
             }
         }
         .multilineTextAlignment(.trailing)
         .navigationTitle("Connect to server")
     }
-    
+
     private func connect() async {
+        guard let address = ServerAddress(server) else {
+            errorMessage = "Enter a server like example.com or example.com:64738."
+            return
+        }
+
         isConnecting = true
         defer { isConnecting = false }
         errorMessage = nil
         do {
-            // TODO: extract port from server
             try await onConnect(ServerLogin(
-            server: server, port: 64738, password: password, username: username))
+                server: address.host,
+                port: address.port,
+                password: password.isEmpty ? nil : password,
+                username: username))
+        } catch let error as SessionError {
+            errorMessage = error.reason
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -204,22 +216,9 @@ struct UserRow: View {
 
 struct ConversationView: View {
     var serverName: String
-
-    var users: [User] = [
-        User(session: 1, name: "Ben", channelId: 1, isMe: true),
-        User(session: 2, name: "Frend", channelId: 1, isSpeaking: true),
-        User(session: 3, name: "Quiet Frend", channelId: 1, mute: true),
-        User(session: 4, name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", channelId: 2, selfMute: true),
-        User(session: 5, name: "Chatty Frend", channelId: 2, isSpeaking: true),
-        User(session: 6, name: "Sleepy Frend", channelId: 3, mute: true, deaf: true)
-    ]
-
-    var channels: [Channel] = [
-        Channel(channelId: 0, parent: nil, name: "Root", description: ""),
-        Channel(channelId: 1, parent: 0, name: "Games", description: ""),
-        Channel(channelId: 2, parent: 1, name: "Team A", description: ""),
-        Channel(channelId: 3, parent: 0, name: "AFK", description: "")
-    ]
+    var users: [User]
+    var channels: [Channel]
+    var onDisconnect: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -239,7 +238,7 @@ struct ConversationView: View {
                     Spacer()
 
                     Button("Disconnect", systemImage: "phone.down", role: .destructive) {
-                        // Disconnect action
+                        onDisconnect()
                     }
                     .tint(.red)
                 }
@@ -261,5 +260,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "WarmItUp")
+    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, onDisconnect: {})
 }
