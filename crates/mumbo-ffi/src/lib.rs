@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use mumbo_sdk::{client::{Connection, MumbleClient, MumbleConnectionError, connect}, state::{self, MumbleEvent}};
+use mumbo_sdk::{client::{Connection, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 
 uniffi::setup_scaffolding!();
 
