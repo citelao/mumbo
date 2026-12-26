@@ -7,7 +7,7 @@ struct ServerModelTests {
     let model: ServerModel
 
     init() {
-        model = ServerModel(recentServers: RecentServers(defaults: emptyDefaults()), openSession: server.open)
+        model = ServerModel(recentServers: .empty(), openSession: server.open)
     }
 
     @Test func connectingShowsTheServersContents() async {
@@ -101,7 +101,7 @@ struct ServerModelTests {
         weak var session: FakeSession?
         var listener: (any SessionListener)? // Rust holds on to this
         do {
-            let model = ServerModel(recentServers: RecentServers(defaults: emptyDefaults())) { _, l in
+            let model = ServerModel(recentServers: .empty()) { _, l in
                 let fake = FakeSession()
                 session = fake
                 listener = l
@@ -133,12 +133,6 @@ struct ServerModelTests {
         #expect(model.state.connectingTo == nil)
     }
 
-    @Test func recentServersConnectWithTheSavedLogin() async {
-        let saved = KnownServer(host: "a.com", port: 1234, password: "secret", username: "Ben")
-        await model.connect(ServerLogin(saved))
-        #expect(server.logins == [ServerLogin(server: "a.com", port: 1234, password: "secret", username: "Ben")])
-    }
-
     @Test func fixingAFailureClearsItAndUpdatesTheServer() async {
         await model.connect(login)
         model.disconnect()
@@ -154,7 +148,7 @@ struct ServerModelTests {
 
         #expect(failureDuringRetry == nil)
         #expect(model.connection != nil)
-        #expect(model.recentServers.servers == [KnownServer(fixed)])
+        #expect(model.recentServers.servers.map(model.recentServers.login) == [fixed])
     }
 
     @Test func dismissingAFailureLeavesAConnectionAlone() async {

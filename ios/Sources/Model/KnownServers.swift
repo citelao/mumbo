@@ -2,17 +2,13 @@ import Observation
 import Foundation
 import os
 
+/// A server we've connected to before. Its password lives in the Keychain.
 struct KnownServer: Codable, Hashable, Identifiable {
     var host: String
     var port: UInt16?
-
-    // TODO: keychain
-    var password: String?
-
     var username: String
 
     private static let defaultPort: UInt16 = 64738
-    /// Not the password, so that fixing it updates this server instead of adding another.
     var id: String { "\(username)@\(host):\(port ?? Self.defaultPort)" }
 
     /// As you'd type it, with the port only if it's unusual.
@@ -22,24 +18,20 @@ struct KnownServer: Codable, Hashable, Identifiable {
     }
 }
 
-extension ServerLogin {
-    init(_ server: KnownServer) {
-        self.init(server: server.host, port: server.port, password: server.password, username: server.username)
-    }
-}
-
 @MainActor @Observable
 final class RecentServers {
     private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "SavedServers")
 
     private let defaults: UserDefaults
+    private let keychain: Keychain
     private static let key = "recentServers"
 
     /// Most recent first.
     private(set) var servers: [KnownServer] = []
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "servers")) {
         self.defaults = defaults
+        self.keychain = keychain
         guard let data = defaults.data(forKey: Self.key) else { return }
         do {
             servers = try JSONDecoder().decode([KnownServer].self, from: data)
@@ -55,11 +47,37 @@ final class RecentServers {
         servers.removeAll { $0.id == server.id }
         servers.insert(server, at: 0)
         let _ = trySave()
+        trySetPassword(login.password, for: server)
     }
 
     func forget(_ server: KnownServer) {
         servers.removeAll { $0.id == server.id }
         let _ = trySave()
+        trySetPassword(nil, for: server)
+    }
+
+    /// Everything needed to connect to it again.
+    func login(for server: KnownServer) -> ServerLogin {
+        ServerLogin(server: server.host, port: server.port, password: tryGetPassword(for: server), username: server.username)
+    }
+
+    /// `nil` if there isn't one, or we can't read it (which is logged).
+    private func tryGetPassword(for server: KnownServer) -> String? {
+        do {
+            return try keychain.password(for: server.id)
+        } catch {
+            Self.logger.error("Couldn't read a password: \(error, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Pass `nil` to delete it. Failures are only logged: you'd have to type it next time.
+    private func trySetPassword(_ password: String?, for server: KnownServer) {
+        do {
+            try keychain.setPassword(password, for: server.id)
+        } catch {
+            Self.logger.error("Couldn't save a password: \(error, privacy: .public)")
+        }
     }
 
     private func trySave() -> Bool {

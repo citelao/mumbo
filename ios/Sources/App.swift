@@ -20,7 +20,7 @@ struct ServerLogin: Hashable {
 
 extension KnownServer {
     init(_ login: ServerLogin) {
-        self.init(host: login.server, port: login.port, password: login.password, username: login.username)
+        self.init(host: login.server, port: login.port, username: login.username)
     }
 }
 
@@ -49,8 +49,8 @@ struct RootView: View {
 
 struct MainMenu: View {
     var model: ServerModel
-    /// A server that didn't work, to fix in the form.
-    @State private var serverToFix: KnownServer?
+    /// One that didn't work, to fix in the form.
+    @State private var loginToFix: ServerLogin?
 
     var body: some View {
         NavigationStack {
@@ -73,7 +73,7 @@ struct MainMenu: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if model.state.connectingTo == ServerLogin(server) { ProgressView() }
+                            if model.state.connectingTo.map(KnownServer.init) == server { ProgressView() }
                         }
                     }
                     .tint(.primary) // or the text would be blue
@@ -85,8 +85,8 @@ struct MainMenu: View {
                     }
                 }
             }
-            .navigationDestination(item: $serverToFix) { server in
-                AddServerView(model: model, server: server)
+            .navigationDestination(item: $loginToFix) { login in
+                AddServerView(model: model, login: login)
             }
 
             // Join a server
@@ -99,8 +99,9 @@ struct MainMenu: View {
     }
 
     private func connect(to server: KnownServer) async {
-        await model.connect(ServerLogin(server))
-        if case .failed = model.state { serverToFix = server }
+        let login = model.recentServers.login(for: server)
+        await model.connect(login)
+        if case .failed = model.state { loginToFix = login }
     }
 }
 
@@ -113,12 +114,12 @@ struct AddServerView: View {
 
     @State private var addressError: String?
 
-    /// Pass a server to start with it filled in.
-    init(model: ServerModel, server: KnownServer? = nil) {
+    /// Pass a login to start with it filled in.
+    init(model: ServerModel, login: ServerLogin? = nil) {
         self.model = model
-        _server = State(initialValue: server?.address ?? "")
-        _password = State(initialValue: server?.password ?? "")
-        _username = State(initialValue: server?.username ?? "")
+        _server = State(initialValue: login.map(KnownServer.init)?.address ?? "")
+        _password = State(initialValue: login?.password ?? "")
+        _username = State(initialValue: login?.username ?? "")
     }
 
     var body: some View {
@@ -132,7 +133,7 @@ struct AddServerView: View {
                 }
 
                 LabeledContent("Password") {
-                    SecureField("Required", text: $password)
+                    SecureField("Optional", text: $password)
                 }
             } footer: {
                 Text("Connects to port :64738 if none is specified.")
@@ -147,8 +148,14 @@ struct AddServerView: View {
             }
 
             Section {
-                Button("Connect to server") {
+                Button {
                     Task { await connect() }
+                } label: {
+                    HStack {
+                        Text("Connect to server")
+                        Spacer()
+                        if model.state.connectingTo != nil { ProgressView() }
+                    }
                 }
                 .disabled(model.state.connectingTo != nil || server.isEmpty || username.isEmpty)
             } footer: {
