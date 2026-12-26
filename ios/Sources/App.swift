@@ -3,10 +3,11 @@ import SwiftUI
 @main
 struct MumboApp: App {
     @State private var model = ServerModel()
+    @State private var recentServers = RecentServers()
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: model)
+            RootView(model: model, recentServers: recentServers)
         }
     }
 }
@@ -18,10 +19,17 @@ struct ServerLogin {
     var username: String
 }
 
+extension KnownServer {
+    init(_ login: ServerLogin) {
+        self.init(host: login.server, port: login.port, password: login.password, username: login.username)
+    }
+}
+
 typealias ConnectAction = (ServerLogin) async throws -> Void
 
 struct RootView: View {
     @Bindable var model: ServerModel
+    @Bindable var recentServers: RecentServers
 
     var body: some View {
         Group {
@@ -32,7 +40,10 @@ struct RootView: View {
                     channels: connection.channels,
                     onDisconnect: model.disconnect)
             } else {
-                MainMenu(onConnect: model.connect)
+                MainMenu(recentServers: recentServers) { login in
+                    try await model.connect(login)
+                    recentServers.remember(login)
+                }
             }
         }
         .alert("Disconnected", isPresented: $model.wasDropped, presenting: model.connection?.endReason) { _ in
@@ -44,6 +55,7 @@ struct RootView: View {
 }
 
 struct MainMenu: View {
+    var recentServers: RecentServers
     var onConnect: ConnectAction
 
     var body: some View {
@@ -53,11 +65,48 @@ struct MainMenu: View {
             Text(hello(name: "SwiftUI"))
 
             Spacer()
+            
+            List {
+                ForEach(recentServers.servers) { server in
+                    Button {
+                        Task { await connect(to: server) }
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(server.address)
+                                Text(server.username)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+//                            if connecting == server { ProgressView() }
+                        }
+                    }
+                    .tint(.primary) // or the text would be blue
+//                    .disabled(connecting != nil)
+                }
+                .onDelete { offsets in
+                    for server in offsets.map({ recentServers.servers[$0] }) {
+                        recentServers.forget(server)
+                    }
+                }
+            }
 
             // Join a server
             NavigationLink("Join Server") {
                 AddServerView(onConnect: onConnect)
             }
+        }
+//        .navigationDestination(for: KnownServer.self) { server in
+//            AddServerView(server: server, onConnect: onConnect)
+//        }
+    }
+    
+    private func connect(to server: KnownServer) async {
+        do {
+            try await onConnect(ServerLogin(server))
+        } catch {
+            // TODO
         }
     }
 }
@@ -248,7 +297,7 @@ struct ConversationView: View {
 }
 
 #Preview("Main Menu") {
-    MainMenu { login in
+    MainMenu(recentServers: RecentServers()) { login in
         throw SessionError.Failed(reason: "Not implemented")
     }
 }
