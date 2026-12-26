@@ -72,40 +72,39 @@ struct AddServerView: View {
     @State private var errorMessage: String?
     
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    LabeledContent("URL") {
-                        TextField("localhost:64738", text: $server)
-                    }
-
-                    LabeledContent("Password") {
-                        SecureField("Required", text: $password)
-                    }
-                } footer: {
-                    Text("Connects to port :64738 if none is specified.")
+        Form {
+            // TODO: remember
+            Section {
+                LabeledContent("URL") {
+                    TextField("localhost:64738", text: $server)
                 }
 
-                Section {
-                    LabeledContent("Username") {
-                        TextField("cool_user", text: $username)
-                    }
+                LabeledContent("Password") {
+                    SecureField("Required", text: $password)
                 }
+            } footer: {
+                Text("Connects to port :64738 if none is specified.")
+            }
 
-                Section {
-                    Button("Connect to server") {
-                        Task { await connect() }
-                    }
-                } footer: {
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .foregroundStyle(.red)
-                    }
+            Section {
+                LabeledContent("Username") {
+                    TextField("cool_user", text: $username)
                 }
             }
-            .multilineTextAlignment(.trailing)
-            .navigationTitle("Connect to server")
+
+            Section {
+                Button("Connect to server") {
+                    Task { await connect() }
+                }
+            } footer: {
+                if let errorMessage {
+                    Text(errorMessage)
+                        .foregroundStyle(.red)
+                }
+            }
         }
+        .multilineTextAlignment(.trailing)
+        .navigationTitle("Connect to server")
     }
     
     private func connect() async {
