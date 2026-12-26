@@ -12,6 +12,7 @@ targets:
     sources:
       - Sources
       - Generated
+      - ../assets/macos_icon.icon # shared with the Tauri app
     preBuildScripts:
       - name: Build Rust
         script: ./build-rust.sh
@@ -27,6 +28,7 @@ targets:
       base:
         # Not com.citelao.mumbo, so it can sit beside the Tauri app
         PRODUCT_BUNDLE_IDENTIFIER: com.citelao.mumbo.native
+        ASSETCATALOG_COMPILER_APPICON_NAME: macos_icon
         SWIFT_VERSION: 5.0
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 4F887ZT7HR
