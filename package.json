@@ -14,7 +14,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
-    
+
     "ios:generate": "./ios/build-rust.sh && cd ios && xcodegen generate --use-cache",
 
     "mumble:up": "podman compose -f dev/mumble-server/compose.yaml up -d",
