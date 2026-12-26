@@ -17,7 +17,7 @@ Then launch the .xcodeproj & develop normally. You can also build:
 ```bash
 # Build from Xcode *or*:
 xcodebuild -project Mumbo.xcodeproj -scheme Mumbo -destination 'platform=iOS Simulator,name=iPhone Air' -derivedDataPath build -quiet build
-xcrun simctl install booted ios/build/Build/Products/Debug-iphonesimulator/Mumbo.app && xcrun simctl launch booted com.citelao.mumbo.native
+xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/Mumbo.app && xcrun simctl launch booted com.citelao.mumbo.native
 ```
 
 ### After changing Rust
