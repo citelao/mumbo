@@ -158,6 +158,39 @@ async fn connect_within(limit: Duration, options: ConnectionOptions) -> Result<C
     }
 }
 
+/// What a server says about itself, without joining it.
+#[derive(uniffi::Record)]
+pub struct ServerStats {
+    pub users: u32,
+    pub max_users: u32,
+    pub latency_ms: u64,
+}
+
+/// A ping is one small packet each way, so an answer comes quickly or not at all.
+const STATS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Fails if the server doesn't answer within a few seconds.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn server_stats(server: String, port: Option<u16>) -> Result<ServerStats, SessionError> {
+    server_stats_within(STATS_TIMEOUT, server, port).await
+}
+
+async fn server_stats_within(
+    limit: Duration,
+    server: String,
+    port: Option<u16>,
+) -> Result<ServerStats, SessionError> {
+    // The SDK would wait forever.
+    let stats = tokio::time::timeout(limit, mumbo_sdk::client::get_server_stats(server.clone(), port))
+        .await
+        .map_err(|_| SessionError::Failed { reason: format!("{server} didn't respond.") })??;
+    Ok(ServerStats {
+        users: stats.user_count,
+        max_users: stats.max_user_count,
+        latency_ms: stats.round_trip_time,
+    })
+}
+
 /// Event listener for a session.
 ///
 /// Implemented in Swift. Called from a background thread.
@@ -280,6 +313,24 @@ mod tests {
         );
 
         let error = tokio::time::timeout(Duration::from_secs(5), connecting)
+            .await
+            .expect("should give up by itself")
+            .err()
+            .expect("should fail");
+        assert!(
+            matches!(&error, SessionError::Failed { reason } if reason.contains("127.0.0.1 didn't respond")),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stats_give_up_on_a_server_that_never_answers() {
+        // Receives pings, but never answers them.
+        let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let asking = server_stats_within(Duration::from_millis(50), "127.0.0.1".to_string(), Some(port));
+
+        let error = tokio::time::timeout(Duration::from_secs(5), asking)
             .await
             .expect("should give up by itself")
             .err()

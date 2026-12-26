@@ -13,8 +13,14 @@ struct KnownServer: Codable, Hashable, Identifiable {
 
     /// As you'd type it, with the port only if it's unusual.
     var address: String {
-        let host = host.contains(":") ? "[\(host)]" : host // IPv6
-        return port == nil || port == Self.defaultPort ? host : "\(host):\(port!)"
+        port == nil || port == Self.defaultPort ? bracketedHost : location
+    }
+
+    /// Always with the port.
+    var location: String { "\(bracketedHost):\(port ?? Self.defaultPort)" }
+
+    private var bracketedHost: String {
+        host.contains(":") ? "[\(host)]" : host // IPv6
     }
 }
 

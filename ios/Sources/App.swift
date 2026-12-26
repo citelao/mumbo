@@ -51,6 +51,8 @@ struct MainMenu: View {
     var model: ServerModel
     /// One that didn't work, to fix in the form.
     @State private var loginToFix: ServerLogin?
+    @State private var statuses = ServerStatuses()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
@@ -67,16 +69,18 @@ struct MainMenu: View {
                     } label: {
                         HStack {
                             VStack(alignment: .leading) {
-                                Text(server.address)
-                                Text(server.username)
+                                Text("\(server.username) @ \(Text(server.location).bold())")
+                                Text(statuses[server].summary)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if model.state.connectingTo.map(KnownServer.init) == server { ProgressView() }
+                            if isConnecting(to: server) { ProgressView() }
                         }
                     }
                     .tint(.primary) // or the text would be blue
+                    .accessibilityLabel("\(server.username) at \(server.location)")
+                    .accessibilityValue(isConnecting(to: server) ? "Connecting" : statuses[server].spokenSummary)
                     .disabled(model.state.connectingTo != nil)
                 }
                 .onDelete { offsets in
@@ -84,6 +88,11 @@ struct MainMenu: View {
                         model.recentServers.forget(server)
                     }
                 }
+            }
+            // Restarts when we come back to the app, or the numbers would be old.
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                await statuses.keepUpdating { model.recentServers.servers }
             }
             .navigationDestination(item: $loginToFix) { login in
                 AddServerView(model: model, login: login)
@@ -96,6 +105,10 @@ struct MainMenu: View {
             }
             .disabled(model.state.connectingTo != nil)
         }
+    }
+
+    private func isConnecting(to server: KnownServer) -> Bool {
+        model.state.connectingTo.map(KnownServer.init) == server
     }
 
     private func connect(to server: KnownServer) async {
