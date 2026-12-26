@@ -309,6 +309,43 @@ mod tests {
         );
     }
 
+    struct IgnoreEvents;
+    impl SessionListener for IgnoreEvents {
+        fn changed(&self) {}
+        fn ended(&self, _reason: Option<String>) {}
+    }
+
+    /// Others should see that we can't speak yet. Deafened, the server wouldn't
+    /// send us any voices.
+    #[tokio::test]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn joins_muted_but_not_deafened() {
+        let name = format!("mumbo-ffi-muted-{}", std::process::id());
+        let session = Session::connect(
+            "localhost".to_string(),
+            Some(64738),
+            Some("test".to_string()),
+            name.clone(),
+            Arc::new(IgnoreEvents),
+        )
+        .await
+        .expect("connecting");
+
+        // The server has to confirm it.
+        let me = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let me = session.users().into_iter().find(|user| user.name == name);
+                if let Some(me) = me.filter(|me| me.self_mute) {
+                    return me;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("should be muted");
+        assert!(!me.self_deaf);
+    }
+
     #[test]
     fn other_errors_are_failed() {
         let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
