@@ -1,6 +1,6 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use mumbo_sdk::{client::{Connection, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
+use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 
 uniffi::setup_scaffolding!();
 
@@ -142,6 +142,20 @@ impl From<MumbleConnectionError> for SessionError {
     }
 }
 
+/// Covers everything until we've joined: finding the server, reaching it, and logging in.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The SDK would wait for as long as the system does, which can be minutes.
+async fn connect_within(limit: Duration, options: ConnectionOptions) -> Result<Connection, SessionError> {
+    let server = options.server.clone();
+    match tokio::time::timeout(limit, mumbo_sdk::client::connect(options)).await {
+        Ok(result) => Ok(result?),
+        Err(_) => Err(SessionError::Failed {
+            reason: format!("{server} didn't respond. Check the address and port, or try again later."),
+        }),
+    }
+}
+
 /// Event listener for a session.
 ///
 /// Implemented in Swift. Called from a background thread.
@@ -169,7 +183,7 @@ impl Session {
         username: String,
         listener: Arc<dyn SessionListener>,
     ) -> Result<Self, SessionError> {
-        let Connection {client, mut audio, mut events, debug: _debug } = mumbo_sdk::client::connect(mumbo_sdk::client::ConnectionOptions {
+        let Connection {client, mut audio, mut events, debug: _debug } = connect_within(CONNECT_TIMEOUT, ConnectionOptions {
             server,
             port,
             password,
@@ -237,6 +251,30 @@ mod tests {
 
         assert!(
             matches!(&error, SessionError::Rejected { reason } if reason.contains("Invalid server password")),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_a_server_that_never_answers() {
+        // Accepts connections, but never says anything.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let connecting = connect_within(
+            Duration::from_millis(50),
+            ConnectionOptions {
+                server: "127.0.0.1".to_string(),
+                port: Some(silent.local_addr().unwrap().port()),
+                ..Default::default()
+            },
+        );
+
+        let error = tokio::time::timeout(Duration::from_secs(5), connecting)
+            .await
+            .expect("should give up by itself")
+            .err()
+            .expect("should fail");
+        assert!(
+            matches!(&error, SessionError::Failed { reason } if reason.contains("127.0.0.1 didn't respond")),
             "{error:?}"
         );
     }
