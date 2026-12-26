@@ -11,31 +11,41 @@ struct MumboApp: App {
 
 struct MainMenu: View {
     var body: some View {
-        VStack {
-            Text("Main Menu")
+        NavigationStack {
+            Text("mumbo")
+                .font(.largeTitle)
             Text(hello(name: "SwiftUI"))
 
             Spacer()
 
             // Join a server
-            Button("Join Server") {
-                // Action to join a server
+            NavigationLink("Join Server") {
+                AddServerView()
             }
         }
     }
 }
 
 struct AddServerView: View {
+//    var onConnect: (_ server: String, _ password: String?, _ username: String) async throws -> Void
+    
+    @State private var server = ""
+    @State private var password = ""
+    @State private var username = ""
+    
+    @State private var isConnecting = false
+    @State private var errorMessage: String?
+    
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     LabeledContent("URL") {
-                        TextField("localhost:64738", text: .constant(""))
+                        TextField("localhost:64738", text: $server)
                     }
 
                     LabeledContent("Password") {
-                        SecureField("Required", text: .constant(""))
+                        SecureField("Required", text: $password)
                     }
                 } footer: {
                     Text("Connects to port :64738 if none is specified.")
@@ -43,18 +53,35 @@ struct AddServerView: View {
 
                 Section {
                     LabeledContent("Username") {
-                        TextField("cool_user", text: .constant(""))
+                        TextField("cool_user", text: $username)
                     }
                 }
 
                 Section {
                     Button("Connect to server") {
-                        // Connect to server.
+                        Task { await connect() }
+                    }
+                } footer: {
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
                     }
                 }
             }
             .multilineTextAlignment(.trailing)
             .navigationTitle("Connect to server")
+        }
+    }
+    
+    private func connect() async {
+        isConnecting = true
+        defer { isConnecting = false }
+        errorMessage = nil
+        do {
+            // TODO: connect
+            throw SessionError.Failed(reason: "test!")
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }
