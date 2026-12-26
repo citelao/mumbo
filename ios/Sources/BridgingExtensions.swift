@@ -23,3 +23,10 @@ extension SessionError {
         }
     }
 }
+
+extension Error {
+    /// The message to show people.
+    var displayMessage: String {
+        (self as? SessionError)?.reason ?? localizedDescription
+    }
+}

@@ -2,17 +2,16 @@ import SwiftUI
 
 @main
 struct MumboApp: App {
-    @State private var model = ServerModel()
-    @State private var recentServers = RecentServers()
+    @State private var model = ServerModel(recentServers: RecentServers())
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: model, recentServers: recentServers)
+            RootView(model: model)
         }
     }
 }
 
-struct ServerLogin {
+struct ServerLogin: Hashable {
     var server: String
     var port: UInt16?
     var password: String?
@@ -25,11 +24,8 @@ extension KnownServer {
     }
 }
 
-typealias ConnectAction = (ServerLogin) async throws -> Void
-
 struct RootView: View {
     @Bindable var model: ServerModel
-    @Bindable var recentServers: RecentServers
 
     var body: some View {
         Group {
@@ -40,10 +36,7 @@ struct RootView: View {
                     channels: connection.channels,
                     onDisconnect: model.disconnect)
             } else {
-                MainMenu(recentServers: recentServers) { login in
-                    try await model.connect(login)
-                    recentServers.remember(login)
-                }
+                MainMenu(model: model)
             }
         }
         .alert("Disconnected", isPresented: $model.wasDropped, presenting: model.connection?.endReason) { _ in
@@ -55,8 +48,9 @@ struct RootView: View {
 }
 
 struct MainMenu: View {
-    var recentServers: RecentServers
-    var onConnect: ConnectAction
+    var model: ServerModel
+    /// A server that didn't work, to fix in the form.
+    @State private var serverToFix: KnownServer?
 
     var body: some View {
         NavigationStack {
@@ -65,9 +59,9 @@ struct MainMenu: View {
             Text(hello(name: "SwiftUI"))
 
             Spacer()
-            
+
             List {
-                ForEach(recentServers.servers) { server in
+                ForEach(model.recentServers.servers) { server in
                     Button {
                         Task { await connect(to: server) }
                     } label: {
@@ -79,51 +73,56 @@ struct MainMenu: View {
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-//                            if connecting == server { ProgressView() }
+                            if model.state.connectingTo == ServerLogin(server) { ProgressView() }
                         }
                     }
                     .tint(.primary) // or the text would be blue
-//                    .disabled(connecting != nil)
+                    .disabled(model.state.connectingTo != nil)
                 }
                 .onDelete { offsets in
-                    for server in offsets.map({ recentServers.servers[$0] }) {
-                        recentServers.forget(server)
+                    for server in offsets.map({ model.recentServers.servers[$0] }) {
+                        model.recentServers.forget(server)
                     }
                 }
+            }
+            .navigationDestination(item: $serverToFix) { server in
+                AddServerView(model: model, server: server)
             }
 
             // Join a server
             NavigationLink("Join Server") {
-                AddServerView(onConnect: onConnect)
+                AddServerView(model: model)
+                    .onAppear { model.dismissFailure() } // it's about another attempt
             }
+            .disabled(model.state.connectingTo != nil)
         }
-//        .navigationDestination(for: KnownServer.self) { server in
-//            AddServerView(server: server, onConnect: onConnect)
-//        }
     }
-    
+
     private func connect(to server: KnownServer) async {
-        do {
-            try await onConnect(ServerLogin(server))
-        } catch {
-            // TODO
-        }
+        await model.connect(ServerLogin(server))
+        if case .failed = model.state { serverToFix = server }
     }
 }
 
 struct AddServerView: View {
-    var onConnect: ConnectAction
+    var model: ServerModel
 
-    @State private var server = ""
-    @State private var password = ""
-    @State private var username = ""
+    @State private var server: String
+    @State private var password: String
+    @State private var username: String
 
-    @State private var isConnecting = false
-    @State private var errorMessage: String?
+    @State private var addressError: String?
+
+    /// Pass a server to start with it filled in.
+    init(model: ServerModel, server: KnownServer? = nil) {
+        self.model = model
+        _server = State(initialValue: server?.address ?? "")
+        _password = State(initialValue: server?.password ?? "")
+        _username = State(initialValue: server?.username ?? "")
+    }
 
     var body: some View {
         Form {
-            // TODO: remember
             Section {
                 LabeledContent("URL") {
                     TextField("localhost:64738", text: $server)
@@ -151,9 +150,9 @@ struct AddServerView: View {
                 Button("Connect to server") {
                     Task { await connect() }
                 }
-                .disabled(isConnecting || server.isEmpty || username.isEmpty)
+                .disabled(model.state.connectingTo != nil || server.isEmpty || username.isEmpty)
             } footer: {
-                if let errorMessage {
+                if let errorMessage = addressError ?? model.state.failureMessage {
                     Text(errorMessage)
                         .foregroundStyle(.red)
                         .multilineTextAlignment(.leading)
@@ -166,24 +165,16 @@ struct AddServerView: View {
 
     private func connect() async {
         guard let address = ServerAddress(server) else {
-            errorMessage = "Enter a server like example.com or example.com:64738."
+            addressError = "Enter a server like example.com or example.com:64738."
             return
         }
 
-        isConnecting = true
-        defer { isConnecting = false }
-        errorMessage = nil
-        do {
-            try await onConnect(ServerLogin(
-                server: address.host,
-                port: address.port,
-                password: password.isEmpty ? nil : password,
-                username: username))
-        } catch let error as SessionError {
-            errorMessage = error.reason
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        addressError = nil
+        await model.connect(ServerLogin(
+            server: address.host,
+            port: address.port,
+            password: password.isEmpty ? nil : password,
+            username: username))
     }
 }
 
@@ -297,15 +288,15 @@ struct ConversationView: View {
 }
 
 #Preview("Main Menu") {
-    MainMenu(recentServers: RecentServers()) { login in
+    MainMenu(model: ServerModel(recentServers: RecentServers()) { _, _ in
         throw SessionError.Failed(reason: "Not implemented")
-    }
+    })
 }
 
 #Preview("Add Server") {
-    AddServerView { login in
+    AddServerView(model: ServerModel(recentServers: RecentServers()) { _, _ in
         throw SessionError.Failed(reason: "Not implemented")
-    }
+    })
 }
 
 #Preview("Conversation") {
