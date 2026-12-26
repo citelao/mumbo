@@ -2,14 +2,49 @@ import SwiftUI
 
 @main
 struct MumboApp: App {
+    @State private var model = ServerModel()
+
     var body: some Scene {
         WindowGroup {
-            MainMenu()
+            RootView(model: model)
         }
     }
 }
 
+struct ServerLogin {
+    var server: String
+    var port: UInt16?
+    var password: String?
+    var username: String
+}
+
+typealias ConnectAction = (ServerLogin) async throws -> Void
+
+struct RootView: View {
+    var model: ServerModel
+    
+    var body: some View {
+        if model.session != nil {
+            // TODO
+            VStack {
+                Text("Hi")
+                Button("Disconnect") {
+                    model.disconnect()
+                }
+            }
+        } else {
+            MainMenu(onConnect: connect)
+        }
+    }
+    
+    private func connect(_ login: ServerLogin) async throws {
+        try await model.connect(server: login.server, port: login.port, password: login.password, username: login.username)
+    }
+}
+
 struct MainMenu: View {
+    var onConnect: ConnectAction
+    
     var body: some View {
         NavigationStack {
             Text("mumbo")
@@ -20,16 +55,14 @@ struct MainMenu: View {
 
             // Join a server
             NavigationLink("Join Server") {
-                AddServerView { server, password, username in
-                    throw SessionError.Failed(reason: "Not implemented")
-                }
+                AddServerView(onConnect: onConnect)
             }
         }
     }
 }
 
 struct AddServerView: View {
-    var onConnect: (_ server: String, _ password: String?, _ username: String) async throws -> Void
+    var onConnect: ConnectAction
     
     @State private var server = ""
     @State private var password = ""
@@ -80,7 +113,9 @@ struct AddServerView: View {
         defer { isConnecting = false }
         errorMessage = nil
         do {
-            try await onConnect(server, password, username)
+            // TODO: extract port from server
+            try await onConnect(ServerLogin(
+            server: server, port: 64738, password: password, username: username))
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -210,11 +245,13 @@ struct ConversationView: View {
 }
 
 #Preview("Main Menu") {
-    MainMenu()
+    MainMenu { login in
+        throw SessionError.Failed(reason: "Not implemented")
+    }
 }
 
 #Preview("Add Server") {
-    AddServerView { server, password, username in
+    AddServerView { login in
         throw SessionError.Failed(reason: "Not implemented")
     }
 }
