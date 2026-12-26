@@ -21,11 +21,21 @@ pub struct User {
     #[uniffi(default=false)]
     pub deaf: bool,
 
+    /// Not allowed to speak in this channel.
+    #[uniffi(default=false)]
+    pub suppress: bool,
+
     #[uniffi(default=false)]
     pub self_mute: bool,
 
     #[uniffi(default=false)]
     pub self_deaf: bool,
+
+    #[uniffi(default=false)]
+    pub priority_speaker: bool,
+
+    #[uniffi(default=false)]
+    pub recording: bool,
 
     // Additional fields
     #[uniffi(default=false)]
@@ -38,16 +48,34 @@ pub struct User {
 
 impl From<state::User> for User {
     fn from(user: state::User) -> Self {
+        // Name every field (no `..`), so this stops compiling when the SDK adds one.
+        let state::User {
+            session,
+            name,
+            channel_id,
+            mute,
+            deaf,
+            suppress,
+            self_mute,
+            self_deaf,
+            priority_speaker,
+            recording,
+            is_me,
+            is_speaking,
+        } = user;
         Self {
-            session: user.session,
-            name: user.name,
-            channel_id: user.channel_id,
-            mute: user.mute,
-            deaf: user.deaf,
-            self_mute: user.self_mute,
-            self_deaf: user.self_deaf,
-            is_me: user.is_me,
-            is_speaking: user.is_speaking,
+            session,
+            name,
+            channel_id,
+            mute,
+            deaf,
+            suppress,
+            self_mute,
+            self_deaf,
+            priority_speaker,
+            recording,
+            is_me,
+            is_speaking,
         }
     }
 }
@@ -59,15 +87,32 @@ pub struct Channel {
     pub parent: Option<u32>,
     pub name: String,
     pub description: String,
+
+    #[uniffi(default=false)]
+    pub is_enter_restricted: bool,
+
+    #[uniffi(default=true)]
+    pub can_enter: bool,
 }
 
 impl From<state::Channel> for Channel {
     fn from(channel: state::Channel) -> Self {
+        // Name every field (no `..`), so this stops compiling when the SDK adds one.
+        let state::Channel {
+            channel_id,
+            parent,
+            name,
+            description,
+            is_enter_restricted,
+            can_enter,
+        } = channel;
         Self {
-            channel_id: channel.channel_id,
-            parent: channel.parent,
-            name: channel.name,
-            description: channel.description,
+            channel_id,
+            parent,
+            name,
+            description,
+            is_enter_restricted,
+            can_enter,
         }
     }
 }
@@ -105,4 +150,44 @@ pub trait SessionListener: Send + Sync {
 
     /// Session ended; reason may be provided.
     fn ended(&self, reason: Option<String>);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mumbo_sdk::{ServerToClientMessage, raw};
+
+    /// Goes through the SDK, so this fails if it changes how it reports rejections.
+    #[test]
+    fn server_rejection_is_rejected_with_the_servers_reason() {
+        let error = state::MumbleState::default()
+            .apply(ServerToClientMessage::Reject(raw::Reject {
+                r#type: Some(raw::reject::RejectType::WrongServerPw as i32),
+                reason: Some("Invalid server password".to_string()),
+            }))
+            .expect_err("a rejection should be an error");
+
+        let error = SessionError::from(MumbleConnectionError::from(error));
+
+        assert!(
+            matches!(&error, SessionError::Rejected { reason } if reason.contains("Invalid server password")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn other_errors_are_failed() {
+        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+        for error in [
+            MumbleConnectionError::IoError(refused),
+            MumbleConnectionError::UnexpectedServerClose,
+        ] {
+            let reason = error.to_string();
+            let error = SessionError::from(error);
+            assert!(
+                matches!(&error, SessionError::Failed { reason: r } if *r == reason),
+                "{error:?}"
+            );
+        }
+    }
 }

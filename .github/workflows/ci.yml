@@ -122,6 +122,22 @@ jobs:
       - if: runner.os == 'macOS'
         run: codesign --verify --strict --verbose=2 target/release/bundle/macos/mumbo.app
 
+  # Builds the native iOS app & runs its Swift tests in the Simulator.
+  ios:
+    # Not macos-latest: the Simulator below has to exist on the runner.
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install xcodegen
+      - run: npm run ios:generate
+      - run: >
+          xcodebuild test -project ios/Mumbo.xcodeproj -scheme Mumbo
+          -destination 'platform=iOS Simulator,name=iPhone Air'
+
   # Builds the flatpak from source in the GNOME SDK, as the release does.
   flatpak:
     runs-on: ubuntu-latest
