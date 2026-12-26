@@ -27,6 +27,7 @@ Building in Xcode automatically rebuilds any Rust code that has changed.
 You can also verify Rust:
 
 ```bash
+npm run ios:check # from root, or:
 cargo check -p mumbo-ffi
 ```
 
