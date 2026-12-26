@@ -1,6 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use mumbo_core::mixer::{self, Mixer};
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
+use tokio::sync::{Mutex, oneshot, watch};
 
 uniffi::setup_scaffolding!();
 
@@ -171,6 +173,7 @@ pub trait SessionListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct Session {
     client: MumbleClient,
+    mixer: Mutex<Mixer>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -191,9 +194,14 @@ impl Session {
             client_release: Some(format!("mumbo-ios {}", env!("CARGO_PKG_VERSION")))
         }).await?;
 
-        // Temporary (fake) audio handling:
-        client.set_self_deaf(true)?;
-        tokio::spawn(async move { while audio.recv().await.is_some() {} });
+        // Muted until we set up the microphone.
+        client.set_self_mute(true)?;
+        let mixer = Mutex::new(Mixer::new(
+            audio,
+            watch::channel(HashMap::new()).1, // no volume adjustments yet
+            oneshot::channel().1,             // nothing to play after the call ends
+        ));
+        // tokio::spawn(async move { while audio.recv().await.is_some() {} });
 
         tokio::spawn(async move {
             let mut reason = None;
@@ -206,7 +214,10 @@ impl Session {
             listener.ended(reason);
         });
 
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            mixer,
+        })
     }
 
     pub fn users(&self) -> Vec<User> {

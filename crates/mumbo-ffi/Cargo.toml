@@ -15,9 +15,10 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+mumbo-core = { path = "../mumbo-core" }
 mumbo-sdk.workspace = true
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 uniffi = { version = "0.33", features = ["tokio"] }
 
 [dev-dependencies]
