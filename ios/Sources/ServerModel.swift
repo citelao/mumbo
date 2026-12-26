@@ -23,6 +23,7 @@ final class ServerModel {
     }
     
     fileprivate func ended() {
+        session = nil
         users = []
         channels = []
     }
