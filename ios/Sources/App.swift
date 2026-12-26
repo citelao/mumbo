@@ -59,22 +59,6 @@ struct AddServerView: View {
     }
 }
 
-struct User: Identifiable {
-    var id = UUID()
-    var name: String
-    var channelId: UInt32
-    var isSelf = false
-    var isSpeaking = false
-    var isMuted = false
-    var isDeafened = false
-}
-
-struct Channel: Identifiable {
-    var id: UInt32
-    var parent: UInt32?
-    var name: String
-}
-
 /// A channel, with its users and then its subchannels nested inside.
 struct ChannelRow: View {
     var channel: Channel
@@ -84,7 +68,7 @@ struct ChannelRow: View {
 
     var body: some View {
         DisclosureGroup(isExpanded: $isExpanded) {
-            ForEach(users.filter { $0.channelId == channel.id }) { user in
+            ForEach(users.filter { $0.channelId == channel.channelId }) { user in
                 UserRow(user: user)
             }
             ForEach(channels.filter { $0.parent == channel.id }) { child in
@@ -98,10 +82,10 @@ struct ChannelRow: View {
 
     /// Whether we're in this channel or anywhere below it.
     private var containsSelf: Bool {
-        var id = users.first(where: \.isSelf)?.channelId
+        var id = users.first(where: \.isMe)?.channelId
         while let current = id {
-            if current == channel.id { return true }
-            id = channels.first { $0.id == current }?.parent
+            if current == channel.channelId { return true }
+            id = channels.first { $0.channelId == current }?.parent
         }
         return false
     }
@@ -115,7 +99,7 @@ struct UserRow: View {
         HStack {
             Label {
                 Text(user.name)
-                    .fontWeight(user.isSelf ? .bold : nil)
+                    .fontWeight(user.isMe ? .bold : nil)
             } icon: {
                 Image(systemName: user.isSpeaking ? "person.fill" : "person")
                     .foregroundStyle(user.isSpeaking ? Color.green : Color.accentColor)
@@ -155,19 +139,19 @@ struct ConversationView: View {
     var serverName: String
 
     var users: [User] = [
-        User(name: "Ben", channelId: 1, isSelf: true),
-        User(name: "Frend", channelId: 1, isSpeaking: true),
-        User(name: "Quiet Frend", channelId: 1, isMuted: true),
-        User(name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", channelId: 2, isMuted: true),
-        User(name: "Chatty Frend", channelId: 2, isSpeaking: true),
-        User(name: "Sleepy Frend", channelId: 3, isMuted: true, isDeafened: true)
+        User(session: 1, name: "Ben", channelId: 1, isMe: true),
+        User(session: 2, name: "Frend", channelId: 1, isSpeaking: true),
+        User(session: 3, name: "Quiet Frend", channelId: 1, mute: true),
+        User(session: 4, name: "Another Frend With A Really Long Name So Long Indeed That It Wraps", channelId: 2, selfMute: true),
+        User(session: 5, name: "Chatty Frend", channelId: 2, isSpeaking: true),
+        User(session: 6, name: "Sleepy Frend", channelId: 3, mute: true, deaf: true)
     ]
 
     var channels: [Channel] = [
-        Channel(id: 0, parent: nil, name: "Root"),
-        Channel(id: 1, parent: 0, name: "Games"),
-        Channel(id: 2, parent: 1, name: "Team A"),
-        Channel(id: 3, parent: 0, name: "AFK")
+        Channel(channelId: 0, parent: nil, name: "Root", description: ""),
+        Channel(channelId: 1, parent: 0, name: "Games", description: ""),
+        Channel(channelId: 2, parent: 1, name: "Team A", description: ""),
+        Channel(channelId: 3, parent: 0, name: "AFK", description: "")
     ]
 
     var body: some View {
