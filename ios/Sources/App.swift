@@ -27,7 +27,12 @@ struct RootView: View {
         if model.session != nil {
             // TODO
             VStack {
-                Text("Hi")
+                // TODO: server name
+                // TODO: update users & channels
+                ConversationView(
+                    serverName: "Mumbo",
+                    users: model.users,
+                    channels: model.channels)
                 Button("Disconnect") {
                     model.disconnect()
                 }
