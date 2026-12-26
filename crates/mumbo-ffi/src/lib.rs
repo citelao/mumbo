@@ -1,4 +1,6 @@
-use mumbo_sdk::{client::MumbleConnectionError, state};
+use std::sync::Arc;
+
+use mumbo_sdk::{client::{Connection, MumbleClient, MumbleConnectionError, connect}, state::{self, MumbleEvent}};
 
 uniffi::setup_scaffolding!();
 
@@ -150,6 +152,70 @@ pub trait SessionListener: Send + Sync {
 
     /// Session ended; reason may be provided.
     fn ended(&self, reason: Option<String>);
+}
+
+#[derive(uniffi::Object)]
+pub struct Session {
+    client: MumbleClient,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Session {
+    #[uniffi::constructor]
+    pub async fn connect(
+        server: String,
+        port: Option<u16>,
+        password: Option<String>,
+        username: String,
+        listener: Arc<dyn SessionListener>,
+    ) -> Result<Self, SessionError> {
+        let Connection {client, mut audio, mut events, debug: _debug } = mumbo_sdk::client::connect(mumbo_sdk::client::ConnectionOptions {
+            server,
+            port,
+            password,
+            username: Some(username),
+            client_release: Some(format!("mumbo-ios {}", env!("CARGO_PKG_VERSION")))
+        }).await?;
+
+        // Temporary (fake) audio handling:
+        client.set_self_deaf(true)?;
+        tokio::spawn(async move { while audio.recv().await.is_some() {} });
+
+        tokio::spawn(async move {
+            let mut reason = None;
+            while let Some(event) = events.recv().await {
+                match event {
+                    MumbleEvent::Disconnected { reason: why } => reason = why,
+                    _ => listener.changed(),
+                }
+            }
+            listener.ended(reason);
+        });
+
+        Ok(Self { client })
+    }
+
+    pub fn users(&self) -> Vec<User> {
+        let state = self.client.state();
+        let users = state.lock().unwrap().users();
+        users.into_iter().map(User::from).collect()
+    }
+
+    pub fn channels(&self) -> Vec<Channel> {
+        let state = self.client.state();
+        let channels = state.lock().unwrap().channels();
+        channels.into_iter().map(Channel::from).collect()
+    }
+
+    pub fn disconnect(&self) {
+        self.client.disconnect();
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.disconnect();
+    }
 }
 
 #[cfg(test)]
