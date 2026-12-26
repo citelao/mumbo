@@ -20,14 +20,16 @@ struct MainMenu: View {
 
             // Join a server
             NavigationLink("Join Server") {
-                AddServerView()
+                AddServerView { server, password, username in
+                    throw SessionError.Failed(reason: "Not implemented")
+                }
             }
         }
     }
 }
 
 struct AddServerView: View {
-//    var onConnect: (_ server: String, _ password: String?, _ username: String) async throws -> Void
+    var onConnect: (_ server: String, _ password: String?, _ username: String) async throws -> Void
     
     @State private var server = ""
     @State private var password = ""
@@ -78,8 +80,7 @@ struct AddServerView: View {
         defer { isConnecting = false }
         errorMessage = nil
         do {
-            // TODO: connect
-            throw SessionError.Failed(reason: "test!")
+            try await onConnect(server, password, username)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -213,7 +214,9 @@ struct ConversationView: View {
 }
 
 #Preview("Add Server") {
-    AddServerView()
+    AddServerView { server, password, username in
+        throw SessionError.Failed(reason: "Not implemented")
+    }
 }
 
 #Preview("Conversation") {
