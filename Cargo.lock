@@ -2999,8 +2999,8 @@ dependencies = [
  "futures-util",
  "log",
  "mumble-messages",
+ "mumbo-core",
  "mumbo-sdk",
- "neteq",
  "nnnoiseless",
  "opus",
  "ringbuf 0.5.3",
@@ -3022,6 +3022,17 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "windows",
+]
+
+[[package]]
+name = "mumbo-core"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mumbo-sdk",
+ "neteq",
+ "opus",
+ "tokio",
 ]
 
 [[package]]

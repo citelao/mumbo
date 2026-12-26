@@ -1,0 +1,14 @@
+[package]
+name = "mumbo-core"
+version = "0.1.0"
+description = "Shared core for mumbo desktop and iOS apps, on top of mumbo-sdk"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/citelao/mumbo"
+
+[dependencies]
+log = "0.4.34"
+mumbo-sdk.workspace = true
+neteq = { version = "0.9.1", default-features = false }
+opus = "0.4.0"
+tokio = { version = "1.53.3", features = ["sync"] }
