@@ -15,6 +15,11 @@ extension Channel: Identifiable {
     public var id: UInt32 { channelId }
 }
 
+extension ServerStats {
+    /// One way, so half the round trip
+    var pingMs: UInt64 { (roundTripMs + 1) / 2 }
+}
+
 extension SessionError {
     /// The message to show people; `localizedDescription` is a debug string.
     var reason: String {

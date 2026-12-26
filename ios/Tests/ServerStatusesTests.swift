@@ -5,18 +5,18 @@ import Testing
 struct ServerStatusesTests {
     let a = KnownServer(host: "a.com", port: nil, username: "Ben")
     let b = KnownServer(host: "b.com", port: nil, username: "Ben")
-    let stats = ServerStats(users: 1, maxUsers: 100, latencyMs: 49)
+    let stats = ServerStats(users: 1, maxUsers: 100, roundTripMs: 97)
 
-    @Test func showsPeopleAndLatency() {
-        #expect(ServerStatus.online(stats).summary == "1/100 (49ms)")
+    @Test func showsPeopleAndPing() {
+        #expect(ServerStatus.online(stats).summary == "1 / 100 (49ms)")
         #expect(ServerStatus.online(stats).spokenSummary == "1 of 100 people, 49 milliseconds")
     }
 
     @Test func unknownIsNotEmpty() {
-        let empty = ServerStatus.online(ServerStats(users: 0, maxUsers: 100, latencyMs: 49))
-        #expect(empty.summary == "0/100 (49ms)")
+        let empty = ServerStatus.online(ServerStats(users: 0, maxUsers: 100, roundTripMs: 97))
+        #expect(empty.summary == "0 / 100 (49ms)")
         #expect(ServerStatus.checking.summary == "Checking…")
-        #expect(ServerStatus.noReply.summary == "No reply")
+        #expect(ServerStatus.noReply.summary == "(No reply)")
     }
 
     @Test func startsOutChecking() {

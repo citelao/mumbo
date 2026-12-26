@@ -163,7 +163,7 @@ async fn connect_within(limit: Duration, options: ConnectionOptions) -> Result<C
 pub struct ServerStats {
     pub users: u32,
     pub max_users: u32,
-    pub latency_ms: u64,
+    pub round_trip_ms: u64,
 }
 
 /// Fails if the server doesn't answer within a few seconds.
@@ -173,7 +173,7 @@ pub async fn server_stats(server: String, port: Option<u16>) -> Result<ServerSta
     Ok(ServerStats {
         users: stats.user_count,
         max_users: stats.max_user_count,
-        latency_ms: stats.round_trip_time,
+        round_trip_ms: stats.round_trip_time,
     })
 }
 

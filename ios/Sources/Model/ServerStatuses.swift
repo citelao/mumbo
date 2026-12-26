@@ -12,7 +12,7 @@ enum ServerStatus: Equatable {
     var summary: String {
         switch self {
         case .checking: "Checking…"
-        case .online(let stats): "\(stats.users) / \(stats.maxUsers) (\(stats.latencyMs)ms)"
+        case .online(let stats): "\(stats.users) / \(stats.maxUsers) (\(stats.pingMs)ms)"
         case .noReply: "(No reply)"
         }
     }
@@ -21,7 +21,7 @@ enum ServerStatus: Equatable {
     var spokenSummary: String {
         switch self {
         case .checking, .noReply: summary
-        case .online(let stats): "\(stats.users) of \(stats.maxUsers) people, \(stats.latencyMs) milliseconds"
+        case .online(let stats): "\(stats.users) of \(stats.maxUsers) people, \(stats.pingMs) milliseconds"
         }
     }
 }
