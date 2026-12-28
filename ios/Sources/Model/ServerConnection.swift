@@ -65,12 +65,15 @@ final class ServerConnection {
     }
 
     func toggleMute() {
-        do {
-            try session?.setSelfMute(mute: !isSelfMuted)
-        } catch {
-            Self.logger.error("Couldn't change mute: \(error, privacy: .public)")
+        guard let systemCall else { return }
+        Task {
+            do {
+                try await systemCall.requestMute(!isSelfMuted)
+            } catch {
+                Self.logger.error("Couldn't change mute: \(error, privacy: .public)")
+            }
+            refresh() // rather than wait for the server to confirm
         }
-        refresh() // rather than wait for the server to confirm
     }
 
     func toggleDeafen() {
@@ -117,11 +120,19 @@ extension ServerConnection : SystemCallDelegate {
         // Before the call starts, we configure the audio session for voice chat.
         // TODO: more options?
         let session = AVAudioSession.sharedInstance()
+        // TODO: This locks us to the speaker, which we want to avoid.
         try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
+        // try session.setCategory(.playAndRecord, mode: .voiceChat)
     }
 
     func callAudioStarted(session: AVAudioSession) throws {
         guard let mumbleSession = self.session else { return }
+
+        // We prefer the speaker!
+        // TODO: buggy.
+        // if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
+        //     try session.overrideOutputAudioPort(.speaker)
+        // }
 
         let player = makePlayer(mumbleSession) { [weak self] error in
             Task { @MainActor in self?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
@@ -131,6 +142,7 @@ extension ServerConnection : SystemCallDelegate {
     }
 
     func callMuted(_ muted: Bool) throws {
+        guard muted != isSelfMuted else { return } // don't double-call
         try session?.setSelfMute(mute: muted)
         refresh()
     }

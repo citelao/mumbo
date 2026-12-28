@@ -47,6 +47,13 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
         }
     }
 
+    func requestMute(_ muted: Bool) async throws {
+        guard let id = id else { return }
+        let action = CXSetMutedCallAction(call: id, muted: muted)
+        let transaction = CXTransaction(action: action)
+        try await controller.request(transaction)
+    }
+
     // Request the system to end a call
     func end() {
         guard let id = id else { return }
