@@ -59,6 +59,14 @@ final class ServerModel {
         state = .disconnected
     }
 
+    func setSelfMute(_ muted: Bool) throws {
+        try connection?.setSelfMute(muted)
+    }
+
+    func setSelfDeafen(_ deafened: Bool) throws {
+        try connection?.setSelfDeaf(deafened)
+    }
+
     /// Whether we lost the connection without choosing to. Set to `false` to dismiss.
     var wasDropped: Bool {
         get { connection?.endReason != nil }

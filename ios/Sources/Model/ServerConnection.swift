@@ -20,6 +20,9 @@ final class ServerConnection {
     private(set) var users: [User] = []
     private(set) var channels: [Channel] = []
 
+    private(set) var isSelfMuted: Bool = false
+    private(set) var isSelfDeafened: Bool = false
+
     /// Why the connection ended, once it has.
     private(set) var endReason: String?
 
@@ -54,6 +57,16 @@ final class ServerConnection {
         return connection
     }
 
+    func setSelfMute(_ muted: Bool) throws {
+        try session?.setSelfMute(mute: muted)
+        refresh()
+    }
+
+    func setSelfDeaf(_ deafened: Bool) throws {
+        try session?.setSelfDeaf(deafened: deafened)
+        refresh()
+    }
+
     func disconnect() {
         session?.disconnect()
         voicePlayer?.stop()
@@ -64,6 +77,8 @@ final class ServerConnection {
         // TODO: better sorting
         users = session.users().sorted { $0.session < $1.session }
         channels = session.channels().sorted { $0.channelId < $1.channelId }
+        isSelfMuted = session.isSelfMuted()
+        isSelfDeafened = session.isSelfDeafened()
     }
 
     fileprivate func ended(reason: String?) {

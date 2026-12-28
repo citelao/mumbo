@@ -265,10 +265,33 @@ impl Session {
         users.into_iter().map(User::from).collect()
     }
 
+    // pub fn me(&self) -> Option<User> {
+    //     let state = self.client.state();
+    //     state.lock().unwrap().current_user().map(User::from)
+    // }
+
     pub fn channels(&self) -> Vec<Channel> {
         let state = self.client.state();
         let channels = state.lock().unwrap().channels();
         channels.into_iter().map(Channel::from).collect()
+    }
+
+    pub fn is_self_muted(&self) -> bool {
+        self.client.is_self_muted()
+    }
+
+    pub fn set_self_mute(&self, mute: bool) -> Result<(), SessionError> {
+        self.client.set_self_mute(mute)?;
+        Ok(())
+    }
+
+    pub fn is_self_deafened(&self) -> bool {
+        self.client.is_self_deafened()
+    }
+
+    pub fn set_self_deaf(&self, deafened: bool) -> Result<(), SessionError> {
+        self.client.set_self_deaf(deafened)?;
+        Ok(())
     }
 
     pub fn disconnect(&self) {

@@ -34,7 +34,11 @@ struct RootView: View {
                     serverName: connection.serverName,
                     users: connection.users,
                     channels: connection.channels,
-                    onDisconnect: model.disconnect)
+                    isMuted: connection.isSelfMuted,
+                    isDeafened: connection.isSelfDeafened,
+                    onDisconnect: model.disconnect,
+                    onToggleMute: toggleMute,
+                    onToggleDeafen: toggleDeafen)
             } else {
                 MainMenu(model: model)
             }
@@ -43,6 +47,24 @@ struct RootView: View {
             Button("OK") {}
         } message: { reason in
             Text(reason)
+        }
+    }
+
+    private func toggleMute() {
+        do {
+            guard let currentMuteState = model.connection?.isSelfMuted else { throw NSError(domain: "No connection", code: 0) }
+            try model.connection?.setSelfMute(!currentMuteState)
+        } catch {
+            print("Failed to toggle mute: \(error)")
+        }
+    }
+
+    private func toggleDeafen() {
+        do {
+            guard let currentDeafState = model.connection?.isSelfDeafened else { throw NSError(domain: "No connection", code: 0) }
+            try model.connection?.setSelfDeaf(!currentDeafState)
+        } catch {
+            print("Failed to toggle deafen: \(error)")
         }
     }
 }
@@ -249,7 +271,7 @@ struct UserRow: View {
             // Deafened people are muted too, so only show the stronger state.
             Group {
                 if user.isDeafened {
-                    Image(systemName: deafenedIcon)
+                    Image(systemName: Self.deafenedIcon)
                 } else if user.isMuted {
                     Image(systemName: "mic.slash.fill")
                 }
@@ -262,7 +284,7 @@ struct UserRow: View {
         .accessibilityValue(status)
     }
 
-    private var deafenedIcon: String {
+    static var deafenedIcon: String {
         // headphones.slash is new in iOS 18; a missing symbol would show nothing.
         if #available(iOS 18, *) { "headphones.slash" } else { "speaker.slash.fill" }
     }
@@ -278,8 +300,15 @@ struct ConversationView: View {
     var serverName: String
     var users: [User]
     var channels: [Channel]
+    
+    var isMuted: Bool
+    var isDeafened: Bool
+    
     var onDisconnect: () -> Void
 
+    var onToggleMute: () -> Void
+    var onToggleDeafen: () -> Void
+    
     var body: some View {
         NavigationStack {
             List(channels.filter { $0.parent == nil }) { root in
@@ -288,11 +317,11 @@ struct ConversationView: View {
             .navigationTitle("\(serverName)")
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button("Mute", systemImage: "mic.slash") {
-                        // Mute action
+                    Button("Mute", systemImage: isMuted ? "mic.slash" : "mic.fill") {
+                        onToggleMute()
                     }
-                    Button("Deafen", systemImage: "headphones") {
-                        // Deafen action
+                    Button("Deafen", systemImage: isDeafened ? UserRow.deafenedIcon : "headphones") {
+                        onToggleDeafen()
                     }
 
                     Spacer()
@@ -320,5 +349,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, onDisconnect: {})
+    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }
