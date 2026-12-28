@@ -1,8 +1,8 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, io::Error, sync::{Arc, Mutex}, time::Duration};
 
-use mumbo_core::mixer::{self, Mixer};
+use mumbo_core::mixer::{self, MIX_FRAME_SAMPLES, Mixer};
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
-use tokio::sync::{Mutex, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 
 uniffi::setup_scaffolding!();
 
@@ -144,6 +144,16 @@ impl From<MumbleConnectionError> for SessionError {
     }
 }
 
+impl From<Error> for SessionError {
+    fn from(error: Error) -> Self {
+        let reason = error.to_string();
+        match error.kind() {
+            std::io::ErrorKind::PermissionDenied => Self::Rejected { reason },
+            _ => Self::Failed { reason },
+        }
+    }
+}
+
 /// Covers everything until we've joined: finding the server, reaching it, and logging in.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -237,6 +247,18 @@ impl Session {
             client,
             mixer,
         })
+    }
+
+    /// Get the next audio frame from the mixer.
+    ///
+    /// Returns a frame of MIX_FRAME_SAMPLES samples, i16s (-32768 to 32767).
+    pub fn next_audio(&self) -> Result<Option<Vec<i16>>, SessionError> {
+        let mut mixer = self.mixer.lock().unwrap();
+        let frame = mixer.next_frame()?;
+
+        // TODO: convert audio?
+        let vec = frame.map(|f| f.to_vec());
+        Ok(vec)
     }
 
     pub fn users(&self) -> Vec<User> {
