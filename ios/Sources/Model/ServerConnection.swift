@@ -49,7 +49,8 @@ final class ServerConnection {
     }
 
     static func open(
-        _ login: ServerLogin, with openSession: OpenSession, makePlayer: @escaping MakePlayer, systemCall: SystemCall
+        _ login: ServerLogin, with openSession: OpenSession, makePlayer: @escaping MakePlayer, systemCall: SystemCall,
+        canSpeak: Bool
     ) async throws -> ServerConnection {
         let connection = ServerConnection(serverName: login.server, systemCall: systemCall, makePlayer: makePlayer)
         do {
@@ -57,6 +58,8 @@ final class ServerConnection {
             connection.session = session
             // The server can drop us before we get here.
             if let reason = connection.endReason { throw SessionError.Failed(reason: reason) }
+            // We joined muted (before testing mic), but if we have mic access, unmute.
+            if canSpeak { try session.setSelfMute(mute: false) }
             connection.refresh()
 
             // This will start a call, and our delegate will handle creating the audio player.
@@ -106,7 +109,10 @@ final class ServerConnection {
                 Task { @MainActor in self?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
             },
             { [weak self] in
-                Task { @MainActor in self?.startPlayer() }
+                Task { @MainActor in
+                    Self.logger.info("The sound output changed, so starting again")
+                    self?.startPlayer()
+                }
             })
         self.voicePlayer = player
         do {
@@ -177,7 +183,26 @@ func openRealSession(_ login: ServerLogin, listener: any SessionListener) async 
 func makeRealPlayer(
     _ session: any SessionProtocol, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void
 ) -> any Player {
-    VoicePlayer(nextAudio: { try session.nextAudio() }, onError: onError, onOutputChange: onOutputChange)
+    // Without permission, using the microphone would stop us playing too.
+    let microphone = AVAudioApplication.shared.recordPermission == .granted ? makeMicrophone(session) : nil
+    return VoicePlayer(
+        nextAudio: { try session.nextAudio() }, microphone: microphone, onError: onError,
+        onOutputChange: onOutputChange)
+}
+
+private func makeMicrophone(_ session: any SessionProtocol) -> Microphone {
+    let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "Microphone")
+    var hasFailed = false // only used on the microphone's queue
+    return Microphone { samples in
+        guard !hasFailed else { return }
+        do {
+            try session.sendAudio(samples: samples)
+        } catch {
+            // Usually because we've been disconnected, which the listener hears about too.
+            logger.error("Stopped sending our voice: \(error, privacy: .public)")
+            hasFailed = true
+        }
+    }
 }
 
 /// Rust calls this from its own threads, so hop to the main one.
@@ -198,7 +223,8 @@ private final class Listener: SessionListener {
     }
 }
 
-/// Plays whatever `nextAudio` returns, asking for more as each piece finishes.
+/// Plays whatever `nextAudio` returns, asking for more as each piece finishes. Runs the microphone too,
+/// if given one.
 final class VoicePlayer: Player {
     private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "VoicePlayer")
 
@@ -211,6 +237,7 @@ final class VoicePlayer: Player {
     private var isStopped = false // only used on `queue`
 
     private let nextAudio: () throws -> [Int16]?
+    private let microphone: Microphone?
     private let onError: (any Error) -> Void
     private let onOutputChange: () -> Void
 
@@ -224,16 +251,18 @@ final class VoicePlayer: Player {
     /// `onOutputChange` means playback has stopped, e.g. because headphones were unplugged. The
     /// caller should start a new player.
     init(
-        nextAudio: @escaping () throws -> [Int16]?, onError: @escaping (any Error) -> Void,
-        onOutputChange: @escaping () -> Void
+        nextAudio: @escaping () throws -> [Int16]?, microphone: Microphone? = nil,
+        onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void
     ) {
         self.nextAudio = nextAudio
+        self.microphone = microphone
         self.onError = onError
         self.onOutputChange = onOutputChange
     }
 
     func start() throws {
         // The AVAudioSession is set up on call start.
+        try microphone?.attach(to: engine)
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: Self.format)
         try engine.start()

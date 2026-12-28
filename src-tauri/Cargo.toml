@@ -31,15 +31,11 @@ rustls = "0.23.46"
 bytes = "1.12.1"
 tokio-util = { version = "0.7.20", features = ["codec"] }
 futures-util = { version = "0.3.34", features = ["sink"] }
-opus = "0.4.0"
 cpal = "0.18.2"
 ringbuf = "0.5.3"
 tauri-plugin-store = "2"
 rubato = "5.0.1"
 sonora = "0.2.0"
-# sonora's internal voice detector, which sonora itself doesn't expose.
-sonora-agc2 = "0.2.0"
-sonora-simd = "0.2.0"
 thiserror = "2.0.21"
 nnnoiseless = { version = "0.5.2", default-features = false }
 mumble-messages = { path = "../crates/mumble-messages" }
@@ -49,6 +45,7 @@ symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "i
 
 
 [dev-dependencies]
+opus = "0.4.0"
 tauri = { version = "2", features = ["test"] }
 tokio = { version = "1.53.3", features = ["macros", "rt"] }
 

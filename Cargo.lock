@@ -3009,8 +3009,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sonora",
- "sonora-agc2",
- "sonora-simd",
  "symphonia",
  "tauri",
  "tauri-build",
@@ -3032,6 +3030,8 @@ dependencies = [
  "mumbo-sdk",
  "neteq",
  "opus",
+ "sonora-agc2",
+ "sonora-simd",
  "tokio",
 ]
 

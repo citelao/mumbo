@@ -32,6 +32,7 @@ targets:
           - audio
           - voip
         NSLocalNetworkUsageDescription: mumbo connects to Mumble servers on your network.
+        NSMicrophoneUsageDescription: mumbo sends your voice to the people in your channel.
     settings:
       base:
         # Not com.citelao.mumbo, so it can sit beside the Tauri app

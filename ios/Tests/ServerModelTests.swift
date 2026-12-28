@@ -10,7 +10,7 @@ struct ServerModelTests {
     init() {
         model = ServerModel(
             recentServers: .empty(), openSession: server.open, makePlayer: server.makePlayer,
-            systemCall: phone.systemCall)
+            systemCall: phone.systemCall, askForMicrophone: server.askForMicrophone)
     }
 
     @Test func connectingShowsTheServersContents() async {
@@ -112,12 +112,19 @@ struct ServerModelTests {
             }
             let model = ServerModel(
                 recentServers: .empty(), openSession: openSession, makePlayer: server.makePlayer,
-                systemCall: phone.systemCall)
+                systemCall: phone.systemCall, askForMicrophone: server.askForMicrophone)
             await model.join(login)
             #expect(session != nil)
         }
         #expect(listener != nil)
         #expect(session == nil)
+    }
+
+    /// Or the prompt would leave us half joined.
+    @Test func asksForTheMicrophoneBeforeConnecting() async {
+        await model.join(login)
+        #expect(server.loginsWhenAsked == 0)
+        #expect(server.logins.count == 1)
     }
 
     /// `fakeUsers` stays as it was, like a server that hasn't replied yet.
@@ -154,7 +161,7 @@ struct ServerModelTests {
         var me = user(1, isMe: true)
         me.mute = true
         server.session.fakeUsers = [me]
-        server.session.isMuted = true
+        server.canSpeak = false // so we join muted
         await model.join(login)
 
         model.connection?.toggleMute()
@@ -190,7 +197,12 @@ struct ServerModelTests {
     @Test(.timeLimit(.minutes(1)), arguments: Leaving.allCases, ["example.com", "other.example.com"])
     func connectingAgainOnlyPlaysTheNewSession(after leaving: Leaving, to nextServer: String) async {
         let model = ServerModel(
-            recentServers: .empty(), openSession: server.open, systemCall: phone.systemCall)
+            recentServers: .empty(), openSession: server.open,
+            makePlayer: { session, onError, onOutputChange in
+                // No microphone, as that needs a real call.
+                VoicePlayer(nextAudio: { try session.nextAudio() }, onError: onError, onOutputChange: onOutputChange)
+            },
+            systemCall: phone.systemCall, askForMicrophone: server.askForMicrophone)
         let old = server.session
         await model.join(login)
         await old.voices.waitForAsks(10)
@@ -332,6 +344,9 @@ final class FakeServer {
     private(set) var players: [FakePlayer] = []
     var isPlaying: Bool { players.contains(where: \.isPlaying) }
     var startPlaying: () throws -> Void = {}
+    /// Whether we're allowed to use the microphone.
+    var canSpeak = true
+    private(set) var loginsWhenAsked: Int?
     var duringConnect: (any SessionListener) async throws -> Void = { _ in }
 
     func open(_ login: ServerLogin, listener: any SessionListener) async throws -> any SessionProtocol {
@@ -340,6 +355,11 @@ final class FakeServer {
         await deliverEvents() // a real server takes a moment
         try await duringConnect(listener)
         return session
+    }
+
+    func askForMicrophone() async -> Bool {
+        loginsWhenAsked = logins.count
+        return canSpeak
     }
 
     func makePlayer(
@@ -380,7 +400,7 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     var fakeUsers = [user(1)]
     private(set) var isDisconnected = false
     /// Only by muting; being deafened mutes too.
-    var isMuted = false
+    var isMuted = true // until we know we can speak
     var isDeafened = false
     var muteError: SessionError?
     /// Every mute and unmute, oldest first.
@@ -403,4 +423,5 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     func channels() -> [Channel] { [Channel(channelId: 0, parent: nil, name: "Root", description: "")] }
     func disconnect() { isDisconnected = true }
     func nextAudio() throws -> [Int16]? { try voices.nextAudio() }
+    func sendAudio(samples: [Float]) throws {}
 }

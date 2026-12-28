@@ -1,6 +1,6 @@
 use std::{collections::HashMap, io::Error, sync::{Arc, Mutex}, time::Duration};
 
-use mumbo_core::mixer::Mixer;
+use mumbo_core::{mic::MicInput, mixer::Mixer};
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 use tokio::sync::{oneshot, watch};
 
@@ -203,6 +203,7 @@ pub trait SessionListener: Send + Sync {
 pub struct Session {
     client: MumbleClient,
     mixer: Mutex<Mixer>,
+    mic: Mutex<MicInput>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -223,7 +224,7 @@ impl Session {
             client_release: Some(format!("mumbo-ios {}", env!("CARGO_PKG_VERSION")))
         }).await?;
 
-        // Muted until we set up the microphone.
+        // Muted until the app knows it can use the microphone.
         client.set_self_mute(true)?;
         let mixer = Mutex::new(Mixer::new(
             audio,
@@ -246,6 +247,7 @@ impl Session {
         Ok(Self {
             client,
             mixer,
+            mic: Mutex::new(MicInput::new()?),
         })
     }
 
@@ -257,6 +259,19 @@ impl Session {
         let mut mixer = self.mixer.lock().unwrap();
         let frame = mixer.next_frame()?;
         Ok(frame.map(|f| f.to_vec()))
+    }
+
+    /// Sends the next 10 ms from the microphone (48 kHz, mono, -1.0 to 1.0).
+    ///
+    /// Call this with silence too: it works out when we're talking, and sends
+    /// nothing if we aren't, or if we're muted.
+    pub fn send_audio(&self, samples: Vec<f32>) -> Result<(), SessionError> {
+        let frame = samples.as_slice().try_into().map_err(Error::other)?;
+        if let Some(packet) = self.mic.lock().unwrap().process(frame)? {
+            self.client
+                .send_audio(&packet.opus_data, packet.frame_counter, packet.is_terminator)?;
+        }
+        Ok(())
     }
 
     pub fn users(&self) -> Vec<User> {
@@ -308,6 +323,7 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mumbo_core::mic::{MIC_FRAME_SAMPLES, MIC_SAMPLE_RATE};
     use mumbo_sdk::{ServerToClientMessage, raw};
 
     /// Goes through the SDK, so this fails if it changes how it reports rejections.
@@ -387,6 +403,58 @@ mod tests {
         .await
         .expect("should be muted");
         assert!(!me.self_deaf);
+    }
+
+    /// Speech-like, or it wouldn't be sent: a 140 Hz voice with harmonics,
+    /// pulsing at a syllable-ish 4 Hz.
+    fn voice(frame: usize) -> Vec<f32> {
+        (0..MIC_FRAME_SAMPLES)
+            .map(|i| {
+                let t = (frame * MIC_FRAME_SAMPLES + i) as f32 / MIC_SAMPLE_RATE as f32;
+                let envelope = 0.5 + 0.5 * (t * 4.0 * std::f32::consts::TAU).sin();
+                let voice: f32 = (1..25)
+                    .map(|k| (t * 140.0 * k as f32 * std::f32::consts::TAU).sin() / k as f32)
+                    .sum();
+                0.15 * envelope * voice
+            })
+            .collect()
+    }
+
+    /// `talker` says something for a second. Returns the loudest `listener` heard.
+    async fn loudest_heard(talker: &Session, listener: &Session) -> i16 {
+        let mut loudest = 0;
+        let mut tick = tokio::time::interval(Duration::from_millis(10));
+        for frame in 0..200 {
+            tick.tick().await;
+            if frame < 100 {
+                talker.send_audio(voice(frame)).unwrap();
+            }
+            let heard = listener.next_audio().unwrap().expect("still connected");
+            loudest = heard.iter().fold(loudest, |max, s| max.max(s.saturating_abs()));
+        }
+        loudest
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn others_hear_us_unless_we_are_muted() {
+        let connect = |role: &str| {
+            Session::connect(
+                "localhost".to_string(),
+                Some(64738),
+                Some("test".to_string()),
+                format!("mumbo-ffi-{role}-{}", std::process::id()),
+                Arc::new(IgnoreEvents),
+            )
+        };
+        let listener = connect("listener").await.expect("connecting the listener");
+        let talker = connect("talker").await.expect("connecting the talker");
+
+        assert_eq!(loudest_heard(&talker, &listener).await, 0, "heard while muted");
+
+        talker.set_self_mute(false).unwrap();
+        let loudest = loudest_heard(&talker, &listener).await;
+        assert!(loudest > 2000, "peaked at {loudest}");
     }
 
     #[test]

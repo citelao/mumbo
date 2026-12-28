@@ -11,4 +11,7 @@ log = "0.4.34"
 mumbo-sdk.workspace = true
 neteq = { version = "0.9.1", default-features = false }
 opus = "0.4.0"
+# sonora's internal voice detector, which sonora itself doesn't expose.
+sonora-agc2 = "0.2.0"
+sonora-simd = "0.2.0"
 tokio = { version = "1.53.3", features = ["sync"] }

@@ -1,3 +1,4 @@
+import AVFoundation
 import Observation
 
 enum ConnectionState {
@@ -24,6 +25,7 @@ final class ServerModel {
     private let openSession: OpenSession
     private let makePlayer: MakePlayer
     private let systemCall: SystemCall
+    private let askForMicrophone: () async -> Bool
 
     var connection: ServerConnection? {
         if case .connected(let connection) = state, !connection.hasLeft { connection } else { nil }
@@ -33,20 +35,24 @@ final class ServerModel {
         recentServers: RecentServers,
         openSession: @escaping OpenSession = openRealSession,
         makePlayer: @escaping MakePlayer = makeRealPlayer,
-        systemCall: SystemCall? = nil
+        systemCall: SystemCall? = nil,
+        askForMicrophone: @escaping () async -> Bool = { await AVAudioApplication.requestRecordPermission() }
     ) {
         self.recentServers = recentServers
         self.openSession = openSession
         self.makePlayer = makePlayer
         self.systemCall = systemCall ?? SystemCall()
+        self.askForMicrophone = askForMicrophone
     }
 
     /// Sets `state` to say how it went.
     func connect(_ login: ServerLogin) async {
         connection?.disconnect()
         state = .connecting(login)
+        let canSpeak = await askForMicrophone() // only shows a prompt the first time
         do {
-            state = .connected(try await ServerConnection.open(login, with: openSession, makePlayer: makePlayer, systemCall: systemCall))
+            state = .connected(try await ServerConnection.open(
+                login, with: openSession, makePlayer: makePlayer, systemCall: systemCall, canSpeak: canSpeak))
             recentServers.remember(login)
         } catch {
             state = .failed(login, message: error.displayMessage)

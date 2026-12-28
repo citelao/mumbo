@@ -8,7 +8,7 @@ use cpal::{
     DeviceId,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use opus::Channels::Mono;
+use mumbo_core::mic::{MIC_FRAME_SAMPLES, MIC_SAMPLE_RATE, MicInput};
 use ringbuf::{
     HeapRb,
     traits::{Consumer, Observer, Producer, Split},
@@ -153,9 +153,6 @@ pub enum AudioError {
     #[error("Audio processing error: {0}")]
     SonoraError(#[from] sonora::Error),
 
-    #[error("Opus error")]
-    OpusError(#[from] opus::Error),
-
     #[error("I/O error: {0}")]
     IoError(#[from] std::io::Error),
 
@@ -166,11 +163,8 @@ pub enum AudioError {
     UnusableSound(String),
 }
 
-pub const DESIRED_INPUT_SAMPLE_RATE: u32 = 48_000;
+pub const DESIRED_INPUT_SAMPLE_RATE: u32 = MIC_SAMPLE_RATE;
 // pub const DESIRED_OUTPUT_SAMPLE_RATE: u32 = 48_000;
-
-/// 10 ms at 48 kHz: the frame size for microphone input.
-const MIC_FRAME_SAMPLES: usize = DESIRED_INPUT_SAMPLE_RATE as usize / 100;
 
 /// Speakers are mixed and played at 48 kHz mono, whatever the output device runs at.
 pub const SPEAKER_SAMPLE_RATE: u32 = 48_000;
@@ -679,19 +673,14 @@ impl AudioModule {
             )?;
             speaker_stream.play()?;
 
-            let mut encoder =
-                opus::Encoder::new(DESIRED_INPUT_SAMPLE_RATE, Mono, opus::Application::Voip)?;
+            let mut mic_input = MicInput::new()?;
 
             // Pre-allocate buffers (I think these are on the heap so not huge prob).
             let mut mic_resampler = MicResampler::new(input_rate, DESIRED_INPUT_SAMPLE_RATE)?;
             // Captured mic audio at the device rate, then at 48 kHz awaiting a full frame.
             let mut captured = Vec::new();
             let mut mic_48k = Vec::new();
-            let mut output = vec![0u8; 4000];
-            let mut frame_counter: u64 = 0;
             let mut denoiser = Denoiser::new();
-            let mut speech_detector = SpeechDetector::new(DESIRED_INPUT_SAMPLE_RATE);
-            let mut voice_gate = VoiceGate::default();
 
             let mut mix_interval = tokio::time::interval(std::time::Duration::from_millis(5));
             loop {
@@ -725,23 +714,9 @@ impl AudioModule {
                                 denoiser.process(&mut processed);
                             }
 
-                            let transmit = voice_gate.update(speech_detector.is_speech(&processed));
-                            if transmit == Transmit::Start {
-                                // Start each burst fresh rather than from the end of the
-                                // previous one, which may have been minutes ago.
-                                encoder.reset_state().map_err(Error::other)?;
+                            if let Some(packet) = mic_input.process(&processed)? {
+                                on_mic_frame.on_mic_frame(&packet.opus_data, packet.frame_counter, packet.is_terminator);
                             }
-                            if transmit != Transmit::Skip {
-                                let len = encoder
-                                    .encode_float(&processed, &mut output)
-                                    .map_err(Error::other)?;
-                                let is_terminator = transmit == Transmit::End;
-                                // cloned_client.send_audio(&output[..len], frame_counter, is_terminator).map_err(Error::other)?;
-                                on_mic_frame.on_mic_frame(&output[..len], frame_counter, is_terminator);
-                            }
-                            // Opus expects 10ms chunks, we send 10ms. Counts unsent frames
-                            // too, so the frame number keeps tracking time across silence.
-                            frame_counter += 1;
                         }
                     }
                 }
@@ -827,30 +802,6 @@ impl MicResampler {
     }
 }
 
-/// How long to keep sending after speech stops, so pauses between words and
-/// quiet word endings aren't cut off: 250 ms of 10 ms mic frames.
-const VOICE_HOLD_FRAMES: usize = 25;
-
-/// Detects speech in 10 ms mic frames, using the neural voice detector sonora
-/// runs internally for its gain control.
-struct SpeechDetector(sonora_agc2::vad_wrapper::VoiceActivityDetectorWrapper);
-
-impl SpeechDetector {
-    fn new(sample_rate: u32) -> Self {
-        Self(sonora_agc2::vad_wrapper::VoiceActivityDetectorWrapper::new(
-            sonora_simd::detect_backend(),
-            sample_rate as i32,
-        ))
-    }
-
-    fn is_speech(&mut self, frame: &[f32]) -> bool {
-        // Like WebRTC, sonora's internals scale floats like i16 samples, not to
-        // [-1, 1]; unscaled audio reads as silence.
-        let scaled: [f32; MIC_FRAME_SAMPLES] = std::array::from_fn(|i| frame[i] * 32768.0);
-        self.0.analyze(&scaled) > 0.5
-    }
-}
-
 /// Suppresses background noise in 10 ms mic frames with RNNoise.
 struct Denoiser(Box<nnnoiseless::DenoiseState<'static>>);
 
@@ -865,49 +816,6 @@ impl Denoiser {
         self.0.process_frame(frame, &scaled);
         for sample in frame.iter_mut() {
             *sample /= 32768.0;
-        }
-    }
-}
-
-/// What to do with a mic frame.
-#[derive(Debug, PartialEq)]
-enum Transmit {
-    /// Not talking: send nothing.
-    Skip,
-    /// The first frame of a burst.
-    Start,
-    Continue,
-    /// The last frame of a burst, marked as a terminator.
-    End,
-}
-
-/// Decides which mic frames to send: speech, plus a short hold after it.
-#[derive(Default)]
-struct VoiceGate {
-    /// Frames since speech was last heard, while a burst is in progress.
-    frames_since_speech: Option<usize>,
-}
-
-impl VoiceGate {
-    fn update(&mut self, is_speech: bool) -> Transmit {
-        match (self.frames_since_speech, is_speech) {
-            (None, false) => Transmit::Skip,
-            (None, true) => {
-                self.frames_since_speech = Some(0);
-                Transmit::Start
-            }
-            (Some(_), true) => {
-                self.frames_since_speech = Some(0);
-                Transmit::Continue
-            }
-            (Some(frames), false) if frames + 1 >= VOICE_HOLD_FRAMES => {
-                self.frames_since_speech = None;
-                Transmit::End
-            }
-            (Some(frames), false) => {
-                self.frames_since_speech = Some(frames + 1);
-                Transmit::Continue
-            }
         }
     }
 }
@@ -1553,19 +1461,6 @@ mod tests {
     }
 
     #[test]
-    fn speech_detector_hears_a_voice() {
-        let mut detector = SpeechDetector::new(DESIRED_INPUT_SAMPLE_RATE);
-
-        let speech = voiced_frames(10)
-            .iter()
-            .filter(|frame| detector.is_speech(frame))
-            .count();
-
-        // The detector needs a frame or two to react.
-        assert!(speech >= 8, "only {speech} of 10 voiced frames were speech");
-    }
-
-    #[test]
     fn denoiser_keeps_frames_at_unit_scale() {
         let mut denoiser = Denoiser::new();
         let mut frame = [0.0f32; MIC_FRAME_SAMPLES];
@@ -1574,65 +1469,5 @@ mod tests {
             denoiser.process(&mut frame);
         }
         assert!(frame.iter().all(|s| s.abs() <= 1.0));
-    }
-
-    #[test]
-    fn speech_detector_ignores_silence() {
-        let mut detector = SpeechDetector::new(DESIRED_INPUT_SAMPLE_RATE);
-
-        let speech = (0..10)
-            .filter(|_| detector.is_speech(&[0.0; MIC_FRAME_SAMPLES]))
-            .count();
-
-        assert_eq!(speech, 0);
-    }
-
-    #[test]
-    fn voice_gate_sends_nothing_while_silent() {
-        let mut gate = VoiceGate::default();
-
-        assert_eq!(gate.update(false), Transmit::Skip);
-        assert_eq!(gate.update(false), Transmit::Skip);
-    }
-
-    #[test]
-    fn voice_gate_bridges_pauses_shorter_than_the_hold() {
-        let mut gate = VoiceGate::default();
-
-        assert_eq!(gate.update(true), Transmit::Start);
-        for _ in 0..VOICE_HOLD_FRAMES - 1 {
-            assert_eq!(gate.update(false), Transmit::Continue);
-        }
-        assert_eq!(
-            gate.update(true),
-            Transmit::Continue,
-            "the pause should not end the burst"
-        );
-    }
-
-    #[test]
-    fn voice_gate_ends_the_burst_after_the_hold() {
-        let mut gate = VoiceGate::default();
-
-        gate.update(true);
-        let after: Vec<Transmit> = (0..VOICE_HOLD_FRAMES + 1)
-            .map(|_| gate.update(false))
-            .collect();
-
-        assert!(
-            after[..VOICE_HOLD_FRAMES - 1]
-                .iter()
-                .all(|t| *t == Transmit::Continue),
-            "{after:?}"
-        );
-        assert_eq!(
-            after[VOICE_HOLD_FRAMES - 1..],
-            [Transmit::End, Transmit::Skip]
-        );
-        assert_eq!(
-            gate.update(true),
-            Transmit::Start,
-            "new speech starts a new burst"
-        );
     }
 }

@@ -14,7 +14,7 @@ struct SystemCallTests {
         server.session.fakeUsers = [user(1, isMe: true), user(2)]
         model = ServerModel(
             recentServers: .empty(), openSession: server.open, makePlayer: server.makePlayer,
-            systemCall: phone.systemCall)
+            systemCall: phone.systemCall, askForMicrophone: server.askForMicrophone)
     }
 
     /// Whether we've left completely: the server, the call and the sound.
@@ -236,9 +236,13 @@ struct SystemCallTests {
         #expect(phone.call?.isMuted == muted, "the call screen", sourceLocation: sourceLocation)
     }
 
-    /// We join muted until there's a microphone.
-    @Test func joiningMutedShowsOnTheCallScreen() async {
-        server.session.isMuted = true
+    @Test func joinsUnmuted() async {
+        await model.join(login)
+        expectMuted(false)
+    }
+
+    @Test func joinsMutedWithoutAMicrophone() async {
+        server.canSpeak = false
         await model.join(login)
         expectMuted(true)
     }
@@ -293,11 +297,11 @@ struct SystemCallTests {
         model.connection?.toggleMute()
         model.connection?.toggleMute()
         await deliverEvents()
-        #expect(server.session.mutes == [true, false, true])
+        #expect(server.session.mutes == [false, true, false, true]) // unmuted by joining
         expectMuted(true)
 
         await phone.tapMute(false)
-        #expect(server.session.mutes == [true, false, true, false])
+        #expect(server.session.mutes == [false, true, false, true, false])
         expectMuted(false)
     }
 
