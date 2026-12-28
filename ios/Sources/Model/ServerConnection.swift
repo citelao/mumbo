@@ -18,7 +18,7 @@ protocol Player {
 /// One connection to a server, and what's on it.
 @MainActor @Observable
 final class ServerConnection {
-    private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "ServerConnection")
+    private static let logger = Logger(category: "ServerConnection")
 
     let serverName: String
     private(set) var users: [User] = []
@@ -191,7 +191,7 @@ func makeRealPlayer(
 }
 
 private func makeMicrophone(_ session: any SessionProtocol) -> Microphone {
-    let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "Microphone")
+    let logger = Logger(category: "Microphone")
     var hasFailed = false // only used on the microphone's queue
     return Microphone { samples in
         guard !hasFailed else { return }
@@ -226,7 +226,7 @@ private final class Listener: SessionListener {
 /// Plays whatever `nextAudio` returns, asking for more as each piece finishes. Runs the microphone too,
 /// if given one.
 final class VoicePlayer: Player {
-    private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "VoicePlayer")
+    private static let logger = Logger(category: "VoicePlayer")
 
     // Audio session
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!

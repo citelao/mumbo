@@ -12,7 +12,7 @@ protocol SystemCallDelegate: AnyObject {
 
 @MainActor
 final class SystemCall: NSObject, @MainActor CXProviderDelegate {
-    private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "SystemCall")
+    private static let logger = Logger(category: "SystemCall")
 
     private let provider: CXProvider
     private let controller: CXCallController

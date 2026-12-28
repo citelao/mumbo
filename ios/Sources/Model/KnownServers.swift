@@ -26,7 +26,7 @@ struct KnownServer: Codable, Hashable, Identifiable {
 
 @MainActor @Observable
 final class RecentServers {
-    private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "SavedServers")
+    private static let logger = Logger(category: "SavedServers")
 
     private let defaults: UserDefaults
     private let keychain: Keychain
