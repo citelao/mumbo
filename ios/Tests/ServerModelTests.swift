@@ -376,11 +376,14 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     var isMuted = false
     var isDeafened = false
     var muteError: SessionError?
+    /// Every mute and unmute, oldest first.
+    private(set) var mutes: [Bool] = []
 
     func isSelfMuted() -> Bool { isMuted || isDeafened }
     func isSelfDeafened() -> Bool { isDeafened }
     func setSelfMute(mute: Bool) throws {
         if let muteError { throw muteError }
+        mutes.append(mute)
         isMuted = mute
         if !mute { isDeafened = false }
     }

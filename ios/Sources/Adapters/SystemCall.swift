@@ -18,6 +18,7 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
     private let controller: CXCallController
     private var id: UUID?
     private var isMuted = false // what we last told iOS, or it told us
+    private var pendingMutesFromApp: Set<UUID> = [] // iOS hasn't repeated these back yet
 
     weak var delegate: SystemCallDelegate?
 
@@ -58,12 +59,14 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
     func setMuted(_ muted: Bool) {
         guard let id = id, muted != isMuted else { return }
         isMuted = muted
+        let action = CXSetMutedCallAction(call: id, muted: muted)
+        pendingMutesFromApp.insert(action.uuid)
         Task {
-            let action = CXSetMutedCallAction(call: id, muted: muted)
             let transaction = CXTransaction(action: action)
             do {
                 try await controller.request(transaction)
             } catch {
+                pendingMutesFromApp.remove(action.uuid)
                 Self.logger.error("Call mute request failed: \(error, privacy: .public)")
             }
         }
@@ -114,6 +117,14 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
 
     // Mute & unmute
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        // iOS also repeats the app's own requests back to us. Skip those: they're already applied,
+        // and obeying an old unmute would let your voice out.
+        let isFromCallUI = pendingMutesFromApp.remove(action.uuid) == nil
+        guard isFromCallUI else {
+            action.fulfill()
+            return
+        }
+
         isMuted = action.isMuted // first, so the delegate doesn't ask for it again
         do {
             try delegate?.callMuted(action.isMuted)

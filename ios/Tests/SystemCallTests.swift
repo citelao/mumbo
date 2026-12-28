@@ -253,6 +253,23 @@ struct SystemCallTests {
         #expect(phone.requests.count <= 1 + taps) // the start, then no back and forth
     }
 
+    /// iOS repeats our requests back to us, by which time we may have muted again.
+    @Test func onlyARealTapUnmutesUs() async {
+        await model.join(login)
+        model.connection?.toggleMute()
+        await deliverEvents()
+
+        model.connection?.toggleMute()
+        model.connection?.toggleMute()
+        await deliverEvents()
+        #expect(server.session.mutes == [true, false, true])
+        expectMuted(true)
+
+        await phone.tapMute(false)
+        #expect(server.session.mutes == [true, false, true, false])
+        expectMuted(false)
+    }
+
     @Test func canMuteEvenIfIOSRefuses() async {
         await model.join(login)
         phone.onRequest = { _ in throw CXErrorCodeRequestTransactionError(.unknown) }
@@ -271,6 +288,19 @@ struct SystemCallTests {
         model.connection?.toggleDeafen()
         await deliverEvents()
         expectMuted(false)
+    }
+
+    /// Unmuting undeafens, so obeying an old unmute would too.
+    @Test(arguments: 2...5)
+    func everyTapCountsWhenSpammingDeafen(taps: Int) async {
+        await model.join(login)
+        for _ in 0..<taps { model.connection?.toggleDeafen() }
+        await deliverEvents()
+
+        let isDeafened = !taps.isMultiple(of: 2)
+        #expect(server.session.isSelfDeafened() == isDeafened)
+        #expect(model.connection?.isSelfDeafened == isDeafened)
+        expectMuted(isDeafened)
     }
 
     @Test func undeafeningKeepsTheMuteFromBefore() async {
