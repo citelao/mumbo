@@ -1,6 +1,6 @@
 use std::{collections::HashMap, io::Error, sync::{Arc, Mutex}, time::Duration};
 
-use mumbo_core::mixer::{self, MIX_FRAME_SAMPLES, Mixer};
+use mumbo_core::mixer::Mixer;
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 use tokio::sync::{oneshot, watch};
 
@@ -215,7 +215,7 @@ impl Session {
         username: String,
         listener: Arc<dyn SessionListener>,
     ) -> Result<Self, SessionError> {
-        let Connection {client, mut audio, mut events, debug: _debug } = connect_within(CONNECT_TIMEOUT, ConnectionOptions {
+        let Connection {client, audio, mut events, debug: _debug } = connect_within(CONNECT_TIMEOUT, ConnectionOptions {
             server,
             port,
             password,
@@ -249,16 +249,14 @@ impl Session {
         })
     }
 
-    /// Get the next audio frame from the mixer.
+    /// The next 10 ms of everyone talking (48 kHz, mono), or silence if nobody is.
     ///
     /// Returns a frame of MIX_FRAME_SAMPLES samples, i16s (-32768 to 32767).
+    /// `None` once the connection has closed.
     pub fn next_audio(&self) -> Result<Option<Vec<i16>>, SessionError> {
         let mut mixer = self.mixer.lock().unwrap();
         let frame = mixer.next_frame()?;
-
-        // TODO: convert audio?
-        let vec = frame.map(|f| f.to_vec());
-        Ok(vec)
+        Ok(frame.map(|f| f.to_vec()))
     }
 
     pub fn users(&self) -> Vec<User> {
