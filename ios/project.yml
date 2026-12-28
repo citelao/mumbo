@@ -1,6 +1,11 @@
 name: Mumbo
 options:
   bundleIdPrefix: com.citelao
+  # Lets VS Code understand the Swift code, if you have the tool for it
+  postGenCommand: |
+    if command -v xcode-build-server > /dev/null; then
+      cd .. && xcode-build-server config -project ios/Mumbo.xcodeproj -scheme Mumbo
+    fi
 targets:
   Mumbo:
     type: application

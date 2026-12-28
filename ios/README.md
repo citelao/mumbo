@@ -4,13 +4,19 @@ A Swift UI app, with access to some Rust code.
 
 ## Usage
 
+### Initial setup
+
 Initial setup:
 
 ```bash
 npm run ios:generate # from root
 # ./build-rust.sh
 # xcodegen generate
+
+brew install xcode-build-server # optional: Swift autocomplete in VS Code
 ```
+
+### Developer loop
 
 Then launch the .xcodeproj & develop normally. You can also build:
 
