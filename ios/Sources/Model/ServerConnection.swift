@@ -6,7 +6,7 @@ import os
 typealias OpenSession = (ServerLogin, any SessionListener) async throws -> any SessionProtocol
 
 /// Makes the player for a session's voices. Tests swap in a fake one.
-typealias MakePlayer = (any SessionProtocol, _ onError: @escaping (any Error) -> Void) -> any Player
+typealias MakePlayer = (any SessionProtocol, _ onError: @escaping (any Error) -> Void, _ onOutputChange: @escaping () -> Void?) -> any Player
 
 protocol Player {
     func start() throws
@@ -94,6 +94,31 @@ final class ServerConnection {
         systemCall?.end()
     }
 
+    func startPlayer() {
+        guard let mumbleSession = self.session, endReason == nil, !hasLeft else { return }
+
+        // We prefer the speaker!
+        // TODO: buggy.
+        // if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
+        //     try session.overrideOutputAudioPort(.speaker)
+        // }
+
+        voicePlayer?.stop() // audio can start again, after a phone call
+        let player = makePlayer(mumbleSession,
+            { [weak self] error in
+                Task { @MainActor in self?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
+            }, 
+            { [weak self] in
+                Task { @MainActor in self?.startPlayer() }
+            })
+        self.voicePlayer = player
+        do {
+            try player.start()
+        } catch {
+            ended(reason: "Couldn't play voices: \(error.displayMessage)")
+        }
+    }
+
     fileprivate func refresh() {
         guard let session else { return }
         isSelfMuted = session.isSelfMuted()
@@ -130,24 +155,7 @@ extension ServerConnection : SystemCallDelegate {
     }
 
     func callAudioStarted(session: AVAudioSession) {
-        guard let mumbleSession = self.session, endReason == nil, !hasLeft else { return }
-
-        // We prefer the speaker!
-        // TODO: buggy.
-        // if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
-        //     try session.overrideOutputAudioPort(.speaker)
-        // }
-
-        voicePlayer?.stop() // audio can start again, after a phone call
-        let player = makePlayer(mumbleSession) { [weak self] error in
-            Task { @MainActor in self?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
-        }
-        self.voicePlayer = player
-        do {
-            try player.start()
-        } catch {
-            ended(reason: "Couldn't play voices: \(error.displayMessage)")
-        }
+        startPlayer()
     }
 
     func callMuted(_ muted: Bool) throws {
@@ -168,8 +176,8 @@ func openRealSession(_ login: ServerLogin, listener: any SessionListener) async 
         username: login.username, listener: listener)
 }
 
-func makeRealPlayer(_ session: any SessionProtocol, onError: @escaping (any Error) -> Void) -> any Player {
-    VoicePlayer(nextAudio: { try session.nextAudio() }, onError: onError)
+func makeRealPlayer(_ session: any SessionProtocol, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void?) -> any Player {
+    VoicePlayer(nextAudio: { try session.nextAudio() }, onError: onError, onOutputChange: onOutputChange)
 }
 
 /// Rust calls this from its own threads, so hop to the main one.
@@ -205,13 +213,18 @@ final class VoicePlayer: Player {
     private let nextAudio: () throws -> [Int16]?
     private let onError: (any Error) -> Void
 
+    // Observer for AVAudioEngineConfigurationChange.
+    let onOutputChange: () -> Void?
+    private var observer: (any NSObjectProtocol)?
+
     /// Both are called on a background queue.
     ///
     /// `nextAudio` should return `nil` when there's no more.
     /// `onError` is called at most once, and nothing plays after it.
-    init(nextAudio: @escaping () throws -> [Int16]?, onError: @escaping (any Error) -> Void) {
+    init(nextAudio: @escaping () throws -> [Int16]?, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void?) {
         self.nextAudio = nextAudio
         self.onError = onError
+        self.onOutputChange = onOutputChange
     }
 
     func start() throws {
@@ -220,6 +233,12 @@ final class VoicePlayer: Player {
         engine.connect(player, to: engine.mainMixerNode, format: Self.format)
         try engine.start()
         player.play()
+
+        observer = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [onOutputChange] _ in 
+            onOutputChange()
+        }
 
         // Enqueue 40ms of audio
         // TODO: can we reduce this latency?
@@ -232,6 +251,9 @@ final class VoicePlayer: Player {
 
     /// Stop playback. Cannot be restarted.
     func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+
         queue.sync {
             isStopped = true
         }
