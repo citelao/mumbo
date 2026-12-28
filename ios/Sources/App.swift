@@ -123,6 +123,8 @@ struct MainMenu: View {
 }
 
 struct AddServerView: View {
+    private enum Field { case server, password, username }
+
     var model: ServerModel
 
     @State private var server: String
@@ -130,6 +132,11 @@ struct AddServerView: View {
     @State private var username: String
 
     @State private var addressError: String?
+    @FocusState private var focusedField: Field?
+
+    private var canConnect: Bool {
+        model.state.connectingTo == nil && !server.isEmpty && !username.isEmpty
+    }
 
     /// Pass a login to start with it filled in.
     init(model: ServerModel, login: ServerLogin? = nil) {
@@ -144,6 +151,8 @@ struct AddServerView: View {
             Section {
                 LabeledContent("URL") {
                     TextField("localhost:64738", text: $server)
+                        .focused($focusedField, equals: .server)
+                        .submitLabel(.next)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -151,6 +160,8 @@ struct AddServerView: View {
 
                 LabeledContent("Password") {
                     SecureField("Optional", text: $password)
+                        .focused($focusedField, equals: .password)
+                        .submitLabel(.next)
                 }
             } footer: {
                 Text("Connects to port :64738 if none is specified.")
@@ -159,6 +170,8 @@ struct AddServerView: View {
             Section {
                 LabeledContent("Username") {
                     TextField("cool_user", text: $username)
+                        .focused($focusedField, equals: .username)
+                        .submitLabel(.go)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
@@ -174,7 +187,7 @@ struct AddServerView: View {
                         if model.state.connectingTo != nil { ProgressView() }
                     }
                 }
-                .disabled(model.state.connectingTo != nil || server.isEmpty || username.isEmpty)
+                .disabled(!canConnect)
             } footer: {
                 if let errorMessage = addressError ?? model.state.failureMessage {
                     Text(errorMessage)
@@ -185,6 +198,18 @@ struct AddServerView: View {
         }
         .multilineTextAlignment(.trailing)
         .navigationTitle("Connect to server")
+        .onSubmit(submitField)
+    }
+
+    /// Return was pressed: go to the next field, or connect from the last one.
+    private func submitField() {
+        switch focusedField {
+        case .server: focusedField = .password
+        case .password: focusedField = .username
+        case .username where canConnect: Task { await connect() }
+        case .username: focusedField = server.isEmpty ? .server : .username // the one to fill in
+        case nil: break
+        }
     }
 
     private func connect() async {
