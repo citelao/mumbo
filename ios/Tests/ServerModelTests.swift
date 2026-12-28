@@ -116,6 +116,58 @@ struct ServerModelTests {
         #expect(session == nil)
     }
 
+    /// `fakeUsers` stays as it was, like a server that hasn't replied yet.
+    @Test func mutingShowsBeforeTheServerConfirms() async {
+        server.session.fakeUsers = [user(1, isMe: true), user(2)]
+        await model.connect(login)
+        #expect(model.connection?.isSelfMuted == false)
+
+        model.connection?.toggleMute()
+        #expect(model.connection?.isSelfMuted == true)
+        #expect(model.connection?.users.map(\.isMuted) == [true, false])
+
+        model.connection?.toggleMute()
+        #expect(model.connection?.isSelfMuted == false)
+        #expect(model.connection?.users.map(\.isMuted) == [false, false])
+    }
+
+    @Test func deafeningShowsBeforeTheServerConfirms() async {
+        server.session.fakeUsers = [user(1, isMe: true), user(2)]
+        await model.connect(login)
+
+        model.connection?.toggleDeafen()
+        #expect(model.connection?.isSelfDeafened == true)
+        #expect(model.connection?.users.map(\.isDeafened) == [true, false])
+
+        model.connection?.toggleDeafen()
+        #expect(model.connection?.isSelfDeafened == false)
+        #expect(model.connection?.users.map(\.isDeafened) == [false, false])
+    }
+
+    @Test func undoingOurMuteLeavesTheServersMute() async {
+        var me = user(1, isMe: true)
+        me.mute = true
+        server.session.fakeUsers = [me]
+        server.session.isMuted = true
+        await model.connect(login)
+
+        model.connection?.toggleMute()
+        #expect(model.connection?.isSelfMuted == false)
+        #expect(model.connection?.users.map(\.isMuted) == [true])
+    }
+
+    @Test func failingToMuteOrDeafenChangesNothing() async {
+        server.session.fakeUsers = [user(1, isMe: true)]
+        await model.connect(login)
+        server.session.muteError = SessionError.Failed(reason: "Disconnected")
+        model.connection?.toggleMute()
+        model.connection?.toggleDeafen()
+
+        #expect(model.connection?.isSelfMuted == false)
+        #expect(model.connection?.isSelfDeafened == false)
+        #expect(model.connection?.users.map(\.isMuted) == [false])
+    }
+
     @Test func playsVoicesUntilDisconnecting() async {
         await model.connect(login)
         #expect(server.players.map(\.isPlaying) == [true])
@@ -239,8 +291,8 @@ struct ServerModelTests {
 
 private let login = ServerLogin(server: "example.com", port: nil, password: nil, username: "Ben")
 
-private func user(_ session: UInt32) -> User {
-    User(session: session, name: "Frend", channelId: 0)
+private func user(_ session: UInt32, isMe: Bool = false) -> User {
+    User(session: session, name: "Frend", channelId: 0, isMe: isMe)
 }
 
 /// Events hop to the main thread in order, so one queued now runs after them.
@@ -296,6 +348,20 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     let voices = FakeVoices()
     var fakeUsers = [user(1)]
     private(set) var isDisconnected = false
+    var isMuted = false
+    var isDeafened = false
+    var muteError: SessionError?
+
+    func isSelfMuted() -> Bool { isMuted }
+    func isSelfDeafened() -> Bool { isDeafened }
+    func setSelfMute(mute: Bool) throws {
+        if let muteError { throw muteError }
+        isMuted = mute
+    }
+    func setSelfDeaf(deafened: Bool) throws {
+        if let muteError { throw muteError }
+        isDeafened = deafened
+    }
 
     func users() -> [User] { fakeUsers }
     func channels() -> [Channel] { [Channel(channelId: 0, parent: nil, name: "Root", description: "")] }

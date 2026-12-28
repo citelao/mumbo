@@ -37,8 +37,8 @@ struct RootView: View {
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
                     onDisconnect: model.disconnect,
-                    onToggleMute: toggleMute,
-                    onToggleDeafen: toggleDeafen)
+                    onToggleMute: connection.toggleMute,
+                    onToggleDeafen: connection.toggleDeafen)
             } else {
                 MainMenu(model: model)
             }
@@ -47,24 +47,6 @@ struct RootView: View {
             Button("OK") {}
         } message: { reason in
             Text(reason)
-        }
-    }
-
-    private func toggleMute() {
-        do {
-            guard let currentMuteState = model.connection?.isSelfMuted else { throw NSError(domain: "No connection", code: 0) }
-            try model.connection?.setSelfMute(!currentMuteState)
-        } catch {
-            print("Failed to toggle mute: \(error)")
-        }
-    }
-
-    private func toggleDeafen() {
-        do {
-            guard let currentDeafState = model.connection?.isSelfDeafened else { throw NSError(domain: "No connection", code: 0) }
-            try model.connection?.setSelfDeaf(!currentDeafState)
-        } catch {
-            print("Failed to toggle deafen: \(error)")
         }
     }
 }
@@ -300,15 +282,14 @@ struct ConversationView: View {
     var serverName: String
     var users: [User]
     var channels: [Channel]
-    
+
     var isMuted: Bool
     var isDeafened: Bool
-    
-    var onDisconnect: () -> Void
 
+    var onDisconnect: () -> Void
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
-    
+
     var body: some View {
         NavigationStack {
             List(channels.filter { $0.parent == nil }) { root in
@@ -317,10 +298,10 @@ struct ConversationView: View {
             .navigationTitle("\(serverName)")
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button("Mute", systemImage: isMuted ? "mic.slash" : "mic.fill") {
+                    Button(isMuted ? "Unmute" : "Mute", systemImage: isMuted ? "mic.slash.fill" : "mic.fill") {
                         onToggleMute()
                     }
-                    Button("Deafen", systemImage: isDeafened ? UserRow.deafenedIcon : "headphones") {
+                    Button(isDeafened ? "Undeafen" : "Deafen", systemImage: isDeafened ? UserRow.deafenedIcon : "headphones") {
                         onToggleDeafen()
                     }
 

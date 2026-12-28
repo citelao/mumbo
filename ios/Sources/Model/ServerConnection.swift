@@ -16,10 +16,13 @@ protocol Player {
 /// One connection to a server, and what's on it.
 @MainActor @Observable
 final class ServerConnection {
+    private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "ServerConnection")
+
     let serverName: String
     private(set) var users: [User] = []
     private(set) var channels: [Channel] = []
 
+    /// What we asked for; the server may not have confirmed it yet.
     private(set) var isSelfMuted: Bool = false
     private(set) var isSelfDeafened: Bool = false
 
@@ -57,13 +60,21 @@ final class ServerConnection {
         return connection
     }
 
-    func setSelfMute(_ muted: Bool) throws {
-        try session?.setSelfMute(mute: muted)
-        refresh()
+    func toggleMute() {
+        do {
+            try session?.setSelfMute(mute: !isSelfMuted)
+        } catch {
+            Self.logger.error("Couldn't change mute: \(error, privacy: .public)")
+        }
+        refresh() // rather than wait for the server to confirm
     }
 
-    func setSelfDeaf(_ deafened: Bool) throws {
-        try session?.setSelfDeaf(deafened: deafened)
+    func toggleDeafen() {
+        do {
+            try session?.setSelfDeaf(deafened: !isSelfDeafened)
+        } catch {
+            Self.logger.error("Couldn't change deafen: \(error, privacy: .public)")
+        }
         refresh()
     }
 
@@ -74,11 +85,19 @@ final class ServerConnection {
 
     fileprivate func refresh() {
         guard let session else { return }
-        // TODO: better sorting
-        users = session.users().sorted { $0.session < $1.session }
-        channels = session.channels().sorted { $0.channelId < $1.channelId }
         isSelfMuted = session.isSelfMuted()
         isSelfDeafened = session.isSelfDeafened()
+
+        // TODO: better sorting
+        var users = session.users().sorted { $0.session < $1.session }
+
+        // TODO: centralize these optimistic updates for all UI in mumbo-core.
+        if let me = users.firstIndex(where: \.isMe) {
+            users[me].selfMute = isSelfMuted
+            users[me].selfDeaf = isSelfDeafened
+        }
+        self.users = users
+        channels = session.channels().sorted { $0.channelId < $1.channelId }
     }
 
     fileprivate func ended(reason: String?) {

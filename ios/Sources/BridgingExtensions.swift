@@ -15,10 +15,6 @@ extension Channel: Identifiable {
     public var id: UInt32 { channelId }
 }
 
-// extension SessionProtocol {
-//     var me: User? { users().first { $0.isMe } }
-// }
-
 extension ServerStats {
     /// One way, so half the round trip
     var pingMs: UInt64 { (roundTripMs + 1) / 2 }
