@@ -6,6 +6,7 @@ import os
 protocol SystemCallDelegate: AnyObject {
     func callStarted() throws
     func callAudioStarted(session: AVAudioSession) throws
+    func callMuted(_ muted: Bool) throws
     func callEnded()
 }
 
@@ -90,6 +91,17 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
             id = nil
         }
         action.fulfill()
+    }
+
+    // Mute & unmute
+    func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        do {
+            try delegate?.callMuted(action.isMuted)
+            action.fulfill()
+        } catch {
+            Self.logger.error("Call mute failed: \(error, privacy: .public)")
+            action.fail()
+        }
     }
 
     func providerDidReset(_ provider: CXProvider) {

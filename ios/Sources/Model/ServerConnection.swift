@@ -130,6 +130,11 @@ extension ServerConnection : SystemCallDelegate {
         try player.start()
     }
 
+    func callMuted(_ muted: Bool) throws {
+        try session?.setSelfMute(mute: muted)
+        refresh()
+    }
+
     func callEnded() {
         // Handle call ended
     }
