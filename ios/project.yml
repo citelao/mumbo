@@ -30,6 +30,7 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes:
           - audio
+          - voip
         NSLocalNetworkUsageDescription: mumbo connects to Mumble servers on your network.
     settings:
       base:
