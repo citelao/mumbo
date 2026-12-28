@@ -17,7 +17,7 @@ final class ServerConnection {
     /// `nil` only while opening.
     private var session: (any SessionProtocol)?
     private var voicePlayer: VoicePlayer?
-    
+
     private init(serverName: String) {
         self.serverName = serverName
     }
@@ -28,7 +28,7 @@ final class ServerConnection {
         // The server can drop us before we get here.
         if let reason = connection.endReason { throw SessionError.Failed(reason: reason) }
         connection.refresh()
-        
+
         connection.voicePlayer = VoicePlayer(nextAudio: {
             return try connection.nextAudioFloat()
         })
@@ -36,19 +36,20 @@ final class ServerConnection {
 
         return connection
     }
-    
+
     private func nextAudioFloat() throws -> [Float]? {
         let samples = try session?.nextAudio()
         guard samples != nil else { return nil }
 
         // samples is an array of i16, but we need -1.0 to 1.0 floats for AVAudioPCMBuffer
         let floatSamples = samples!.map { Float($0) / 32768.0 }
-        
+
         return floatSamples
     }
 
     func disconnect() {
         session?.disconnect()
+        voicePlayer?.stop()
     }
 
     fileprivate func refresh() {
@@ -92,16 +93,16 @@ final class VoicePlayer {
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
     private var engine = AVAudioEngine()
     private var player = AVAudioPlayerNode()
-    
+
     private let queue = DispatchQueue(label: "VoicePlayer")
     private var isStopped = false
-    
+
     private let nextAudio: () throws -> [Float]?
-    
+
     init(nextAudio: @escaping () throws -> [Float]?) {
         self.nextAudio = nextAudio
     }
-    
+
     func start() throws {
         // Set up the audio.
         // TODO: more options?
@@ -113,7 +114,7 @@ final class VoicePlayer {
         engine.connect(player, to: engine.mainMixerNode, format: Self.format)
         try engine.start()
         player.play()
-        
+
         // Enqueue 40ms of audio
         // TODO: can we reduce this latency?
         queue.async {
@@ -122,7 +123,7 @@ final class VoicePlayer {
             }
         }
     }
-    
+
     /// Stop playback. Cannot be restarted.
     func stop() {
         queue.sync {
@@ -131,10 +132,10 @@ final class VoicePlayer {
         player.stop()
         engine.stop()
     }
-    
+
     private func queueNext() {
         guard !isStopped else { return }
-        
+
         do {
             let samples = try self.nextAudio()
             if (samples == nil) {
@@ -144,7 +145,7 @@ final class VoicePlayer {
             let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(samples!.count))!
             buffer.frameLength = buffer.frameCapacity
             buffer.floatChannelData![0].update(from: samples!, count: samples!.count)
-            
+
             // TODO: does this dry up if we have errors?
             player.scheduleBuffer(buffer) {
                 // On completion: schedule queueNext
