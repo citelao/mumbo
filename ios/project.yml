@@ -38,7 +38,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: macos_icon
         SWIFT_VERSION: 5.0
         CODE_SIGN_STYLE: Automatic
-        DEVELOPMENT_TEAM: 4F887ZT7HR
+        DEVELOPMENT_TEAM: TG3Q7CDYN8
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridging.h
         # build-rust.sh reads and writes outside what Xcode's sandbox allows
         ENABLE_USER_SCRIPT_SANDBOXING: NO
