@@ -23,6 +23,7 @@ final class ServerModel {
     let recentServers: RecentServers
     private let openSession: OpenSession
     private let makePlayer: MakePlayer
+    private let systemCall: SystemCall
 
     var connection: ServerConnection? {
         if case .connected(let connection) = state { connection } else { nil }
@@ -31,11 +32,13 @@ final class ServerModel {
     init(
         recentServers: RecentServers,
         openSession: @escaping OpenSession = openRealSession,
-        makePlayer: @escaping MakePlayer = makeRealPlayer
+        makePlayer: @escaping MakePlayer = makeRealPlayer,
+        systemCall: SystemCall? = nil
     ) {
         self.recentServers = recentServers
         self.openSession = openSession
         self.makePlayer = makePlayer
+        self.systemCall = systemCall ?? SystemCall()
     }
 
     /// Sets `state` to say how it went.
@@ -43,7 +46,7 @@ final class ServerModel {
         connection?.disconnect()
         state = .connecting(login)
         do {
-            state = .connected(try await ServerConnection.open(login, with: openSession, makePlayer: makePlayer))
+            state = .connected(try await ServerConnection.open(login, with: openSession, makePlayer: makePlayer, systemCall: systemCall))
             recentServers.remember(login)
         } catch {
             state = .failed(login, message: error.displayMessage)

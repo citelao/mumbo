@@ -31,16 +31,22 @@ final class ServerConnection {
 
     /// `nil` only while opening.
     private var session: (any SessionProtocol)?
+    private let makePlayer: MakePlayer
     private var voicePlayer: (any Player)?
+    private var systemCall: SystemCall?
 
-    private init(serverName: String) {
+    private init(serverName: String,
+        systemCall: SystemCall?,
+        makePlayer: @escaping MakePlayer) {
         self.serverName = serverName
+        self.systemCall = systemCall
+        self.makePlayer = makePlayer
     }
 
     static func open(
-        _ login: ServerLogin, with openSession: OpenSession, makePlayer: MakePlayer
+        _ login: ServerLogin, with openSession: OpenSession, makePlayer: @escaping MakePlayer, systemCall: SystemCall
     ) async throws -> ServerConnection {
-        let connection = ServerConnection(serverName: login.server)
+        let connection = ServerConnection(serverName: login.server, systemCall: systemCall, makePlayer: makePlayer)
         do {
             let session = try await openSession(login, Listener(connection))
             connection.session = session
@@ -48,11 +54,9 @@ final class ServerConnection {
             if let reason = connection.endReason { throw SessionError.Failed(reason: reason) }
             connection.refresh()
 
-            let player = makePlayer(session) { [weak connection] error in
-                Task { @MainActor in connection?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
-            }
-            connection.voicePlayer = player
-            try player.start()
+            // This will start a call, and our delegate will handle creating the audio player.
+            systemCall.delegate = connection
+            try await systemCall.start(serverName: login.server)
         } catch {
             connection.disconnect() // or we'd stay on the server
             throw error
@@ -81,6 +85,7 @@ final class ServerConnection {
     func disconnect() {
         session?.disconnect()
         voicePlayer?.stop()
+        systemCall?.end()
     }
 
     fileprivate func refresh() {
@@ -104,6 +109,29 @@ final class ServerConnection {
         // Keep the first reason: disconnecting ourselves ends up here too.
         endReason = endReason ?? reason ?? "The server closed the connection."
         disconnect()
+    }
+}
+
+extension ServerConnection : SystemCallDelegate {
+    func callStarted() throws {
+        // Before the call starts, we configure the audio session for voice chat.
+        // TODO: more options?
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
+    }
+
+    func callAudioStarted(session: AVAudioSession) throws {
+        guard let mumbleSession = self.session else { return }
+
+        let player = makePlayer(mumbleSession) { [weak self] error in
+            Task { @MainActor in self?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
+        }
+        self.voicePlayer = player
+        try player.start()
+    }
+
+    func callEnded() {
+        // Handle call ended
     }
 }
 
@@ -162,9 +190,9 @@ final class VoicePlayer: Player {
     func start() throws {
         // Set up the audio.
         // TODO: more options?
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
-        try session.setActive(true)
+        // let session = AVAudioSession.sharedInstance()
+        // try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
+        // try session.setActive(true)
 
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: Self.format)
