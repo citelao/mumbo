@@ -1,0 +1,101 @@
+import os
+import Testing
+@testable import Mumbo
+
+/// These play silence through the real audio engine.
+@Suite(.timeLimit(.minutes(1)))
+struct VoicePlayerTests {
+    let voices = FakeVoices()
+
+    @Test func buffersHoldEverySampleAsAFloat() {
+        let buffer = VoicePlayer.buffer([-32768, 0, 16384])
+        #expect(buffer.frameLength == 3)
+        #expect((0..<3).map { buffer.floatChannelData![0][$0] } == [-1, 0, 0.5])
+    }
+
+    /// Asking for more than it plays would leave voices further and further behind.
+    @Test func voicesDoNotFallBehind() async throws {
+        let player = voices.player()
+        try player.start()
+        defer { player.stop() }
+        await voices.waitForAsks(100)
+
+        let asked = Double(voices.asked) * 0.01 // seconds
+        let time = try #require(player.player.lastRenderTime.flatMap(player.player.playerTime))
+        let played = Double(time.sampleTime) / time.sampleRate
+        #expect(asked - played < 0.15) // 40 ms queued, plus what the hardware holds
+    }
+
+    /// Stopping can deadlock with a piece that's just finishing, so try many times.
+    @Test func stopsAskingOnceStopped() async throws {
+        for _ in 0..<20 {
+            let voices = FakeVoices()
+            let player = voices.player()
+            try player.start()
+            await voices.waitForAsks(6) // 4 to start with, then as each finishes
+            player.stop()
+            #expect(!player.engine.isRunning)
+
+            let asked = voices.asked
+            player.queue.sync {} // let anything still waiting run
+            #expect(voices.asked == asked)
+        }
+    }
+
+    @Test func stopsAskingOnceThereIsNoMore() throws {
+        voices.next = { nil }
+        let player = voices.player()
+        try player.start()
+        player.stop()
+        #expect(voices.asked == 4) // once for each it tries to queue at the start
+        #expect(voices.errors == 0)
+    }
+
+    @Test func anErrorStopsPlayingAndIsReportedOnce() throws {
+        voices.next = { throw SessionError.Failed(reason: "Bad audio") }
+        let player = voices.player()
+        try player.start()
+        player.stop()
+        #expect(voices.asked == 1)
+        #expect(voices.errors == 1)
+    }
+
+    @Test func playingDoesNotKeepItAlive() async throws {
+        weak var released: VoicePlayer?
+        do {
+            let player = voices.player()
+            released = player
+            try player.start()
+            await voices.waitForAsks(6)
+        }
+        // A callback may still be using it for a moment.
+        while released != nil, !Task.isCancelled { await Task.yield() }
+        #expect(released == nil)
+    }
+}
+
+/// Set `next` before playing; the rest is safe to use at any time.
+final class FakeVoices: @unchecked Sendable {
+    var next: () throws -> [Int16]? = { Array(repeating: 0, count: 480) } // 10 ms of silence
+    private let counts = OSAllocatedUnfairLock(initialState: (asked: 0, errors: 0))
+    private let asks = AsyncStream.makeStream(of: Void.self)
+    var asked: Int { counts.withLock { $0.asked } }
+    var errors: Int { counts.withLock { $0.errors } }
+
+    func nextAudio() throws -> [Int16]? {
+        counts.withLock { $0.asked += 1 }
+        asks.continuation.yield()
+        return try next()
+    }
+
+    /// Waits until `nextAudio` has been called `count` times, not counting earlier waits.
+    func waitForAsks(_ count: Int) async {
+        for await _ in asks.stream.prefix(count) {}
+    }
+
+    func player() -> VoicePlayer {
+        VoicePlayer(
+            nextAudio: { [self] in try nextAudio() },
+            onError: { [self] _ in counts.withLock { $0.errors += 1 } })
+    }
+}

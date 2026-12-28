@@ -22,21 +22,28 @@ final class ServerModel {
 
     let recentServers: RecentServers
     private let openSession: OpenSession
+    private let makePlayer: MakePlayer
 
     var connection: ServerConnection? {
         if case .connected(let connection) = state { connection } else { nil }
     }
 
-    init(recentServers: RecentServers, openSession: @escaping OpenSession = openRealSession) {
+    init(
+        recentServers: RecentServers,
+        openSession: @escaping OpenSession = openRealSession,
+        makePlayer: @escaping MakePlayer = makeRealPlayer
+    ) {
         self.recentServers = recentServers
         self.openSession = openSession
+        self.makePlayer = makePlayer
     }
 
     /// Sets `state` to say how it went.
     func connect(_ login: ServerLogin) async {
+        connection?.disconnect()
         state = .connecting(login)
         do {
-            state = .connected(try await ServerConnection.open(login, with: openSession))
+            state = .connected(try await ServerConnection.open(login, with: openSession, makePlayer: makePlayer))
             recentServers.remember(login)
         } catch {
             state = .failed(login, message: error.displayMessage)

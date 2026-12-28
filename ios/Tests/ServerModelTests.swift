@@ -7,7 +7,7 @@ struct ServerModelTests {
     let model: ServerModel
 
     init() {
-        model = ServerModel(recentServers: .empty(), openSession: server.open)
+        model = ServerModel(recentServers: .empty(), openSession: server.open, makePlayer: server.makePlayer)
     }
 
     @Test func connectingShowsTheServersContents() async {
@@ -101,17 +101,86 @@ struct ServerModelTests {
         weak var session: FakeSession?
         var listener: (any SessionListener)? // Rust holds on to this
         do {
-            let model = ServerModel(recentServers: .empty()) { _, l in
+            let openSession: OpenSession = { _, l in
                 let fake = FakeSession()
                 session = fake
                 listener = l
                 return fake
             }
+            let model = ServerModel(
+                recentServers: .empty(), openSession: openSession, makePlayer: server.makePlayer)
             await model.connect(login)
             #expect(session != nil)
         }
         #expect(listener != nil)
         #expect(session == nil)
+    }
+
+    @Test func playsVoicesUntilDisconnecting() async {
+        await model.connect(login)
+        #expect(server.players.map(\.isPlaying) == [true])
+
+        model.disconnect()
+        #expect(server.players.map(\.isPlaying) == [false])
+    }
+
+    enum Leaving: CaseIterable { case disconnecting, beingDropped, justConnectingElsewhere }
+
+    /// With the real player, so this would also catch one that carries on after `stop`.
+    @Test(.timeLimit(.minutes(1)), arguments: Leaving.allCases, ["example.com", "other.example.com"])
+    func connectingAgainOnlyPlaysTheNewSession(after leaving: Leaving, to nextServer: String) async {
+        let model = ServerModel(recentServers: .empty(), openSession: server.open)
+        let old = server.session
+        await model.connect(login)
+        await old.voices.waitForAsks(10)
+
+        switch leaving {
+        case .disconnecting: model.disconnect()
+        case .beingDropped:
+            server.listeners[0].ended(reason: "Kicked")
+            await deliverEvents()
+        case .justConnectingElsewhere: break
+        }
+        server.session = FakeSession()
+        var next = login
+        next.server = nextServer
+        await model.connect(next)
+
+        #expect(old.isDisconnected)
+        let oldAsks = old.voices.asked
+        await server.session.voices.waitForAsks(10)
+        #expect(old.voices.asked == oldAsks)
+        #expect(!server.session.isDisconnected)
+        #expect(model.connection?.serverName == nextServer)
+        model.disconnect()
+    }
+
+    @Test func beingDroppedStopsPlaying() async {
+        await model.connect(login)
+        server.listeners[0].ended(reason: "Kicked")
+        await deliverEvents()
+
+        #expect(server.players.map(\.isPlaying) == [false])
+    }
+
+    @Test func failingToStartPlayingLeavesTheServer() async {
+        server.startPlaying = { throw SessionError.Failed(reason: "No speaker") }
+        await model.connect(login)
+
+        #expect(model.state.failureMessage == "No speaker")
+        #expect(server.session.isDisconnected)
+    }
+
+    @Test func failingWhilePlayingLeavesTheServerAndSaysWhy() async {
+        await model.connect(login)
+        server.players[0].onError(SessionError.Failed(reason: "Bad audio"))
+        await deliverEvents()
+        server.listeners[0].ended(reason: nil) // as Rust does once we disconnect
+        await deliverEvents()
+
+        #expect(server.session.isDisconnected)
+        #expect(!server.players[0].isPlaying)
+        #expect(model.connection?.endReason == "Couldn't play voices: Bad audio")
     }
 
     @Test func onlyRemembersServersThatWorked() async {
@@ -181,10 +250,13 @@ private func user(_ session: UInt32) -> User {
 
 @MainActor
 final class FakeServer {
-    let session = FakeSession()
+    /// What connecting returns. Replace it to tell two connections apart.
+    var session = FakeSession()
     /// One per connection, oldest first.
     private(set) var listeners: [any SessionListener] = []
     private(set) var logins: [ServerLogin] = []
+    private(set) var players: [FakePlayer] = []
+    var startPlaying: () throws -> Void = {}
     var duringConnect: (any SessionListener) async throws -> Void = { _ in }
 
     func open(_ login: ServerLogin, listener: any SessionListener) async throws -> any SessionProtocol {
@@ -193,14 +265,40 @@ final class FakeServer {
         try await duringConnect(listener)
         return session
     }
+
+    func makePlayer(_ session: any SessionProtocol, onError: @escaping (any Error) -> Void) -> any Player {
+        let player = FakePlayer(onStart: startPlaying, onError: onError)
+        players.append(player)
+        return player
+    }
 }
 
-/// Only used from the main thread.
+final class FakePlayer: Player {
+    let onStart: () throws -> Void
+    let onError: (any Error) -> Void
+    private(set) var isPlaying = false
+
+    init(onStart: @escaping () throws -> Void, onError: @escaping (any Error) -> Void) {
+        self.onStart = onStart
+        self.onError = onError
+    }
+
+    func start() throws {
+        try onStart()
+        isPlaying = true
+    }
+
+    func stop() { isPlaying = false }
+}
+
+/// Only used from the main thread, except `nextAudio`.
 final class FakeSession: SessionProtocol, @unchecked Sendable {
+    let voices = FakeVoices()
     var fakeUsers = [user(1)]
     private(set) var isDisconnected = false
 
     func users() -> [User] { fakeUsers }
     func channels() -> [Channel] { [Channel(channelId: 0, parent: nil, name: "Root", description: "")] }
     func disconnect() { isDisconnected = true }
+    func nextAudio() throws -> [Int16]? { try voices.nextAudio() }
 }

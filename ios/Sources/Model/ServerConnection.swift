@@ -1,8 +1,17 @@
 import Observation
 import AVFoundation
+import os
 
 /// Opens a session. Tests swap in a fake one.
 typealias OpenSession = (ServerLogin, any SessionListener) async throws -> any SessionProtocol
+
+/// Makes the player for a session's voices. Tests swap in a fake one.
+typealias MakePlayer = (any SessionProtocol, _ onError: @escaping (any Error) -> Void) -> any Player
+
+protocol Player {
+    func start() throws
+    func stop()
+}
 
 /// One connection to a server, and what's on it.
 @MainActor @Observable
@@ -16,35 +25,33 @@ final class ServerConnection {
 
     /// `nil` only while opening.
     private var session: (any SessionProtocol)?
-    private var voicePlayer: VoicePlayer?
+    private var voicePlayer: (any Player)?
 
     private init(serverName: String) {
         self.serverName = serverName
     }
 
-    static func open(_ login: ServerLogin, with openSession: OpenSession) async throws -> ServerConnection {
+    static func open(
+        _ login: ServerLogin, with openSession: OpenSession, makePlayer: MakePlayer
+    ) async throws -> ServerConnection {
         let connection = ServerConnection(serverName: login.server)
-        connection.session = try await openSession(login, Listener(connection))
-        // The server can drop us before we get here.
-        if let reason = connection.endReason { throw SessionError.Failed(reason: reason) }
-        connection.refresh()
+        do {
+            let session = try await openSession(login, Listener(connection))
+            connection.session = session
+            // The server can drop us before we get here.
+            if let reason = connection.endReason { throw SessionError.Failed(reason: reason) }
+            connection.refresh()
 
-        connection.voicePlayer = VoicePlayer(nextAudio: {
-            return try connection.nextAudioFloat()
-        })
-        try connection.voicePlayer?.start()
-
+            let player = makePlayer(session) { [weak connection] error in
+                Task { @MainActor in connection?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
+            }
+            connection.voicePlayer = player
+            try player.start()
+        } catch {
+            connection.disconnect() // or we'd stay on the server
+            throw error
+        }
         return connection
-    }
-
-    private func nextAudioFloat() throws -> [Float]? {
-        let samples = try session?.nextAudio()
-        guard samples != nil else { return nil }
-
-        // samples is an array of i16, but we need -1.0 to 1.0 floats for AVAudioPCMBuffer
-        let floatSamples = samples!.map { Float($0) / 32768.0 }
-
-        return floatSamples
     }
 
     func disconnect() {
@@ -60,7 +67,9 @@ final class ServerConnection {
     }
 
     fileprivate func ended(reason: String?) {
-        endReason = reason ?? "The server closed the connection."
+        // Keep the first reason: disconnecting ourselves ends up here too.
+        endReason = endReason ?? reason ?? "The server closed the connection."
+        disconnect()
     }
 }
 
@@ -68,6 +77,10 @@ func openRealSession(_ login: ServerLogin, listener: any SessionListener) async 
     try await Session.connect(
         server: login.server, port: login.port, password: login.password,
         username: login.username, listener: listener)
+}
+
+func makeRealPlayer(_ session: any SessionProtocol, onError: @escaping (any Error) -> Void) -> any Player {
+    VoicePlayer(nextAudio: { try session.nextAudio() }, onError: onError)
 }
 
 /// Rust calls this from its own threads, so hop to the main one.
@@ -88,19 +101,28 @@ private final class Listener: SessionListener {
     }
 }
 
-final class VoicePlayer {
+/// Plays whatever `nextAudio` returns, asking for more as each piece finishes.
+final class VoicePlayer: Player {
+    private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "VoicePlayer")
+
     // Audio session
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
-    private var engine = AVAudioEngine()
-    private var player = AVAudioPlayerNode()
+    let engine = AVAudioEngine() // tests use these
+    let player = AVAudioPlayerNode()
 
-    private let queue = DispatchQueue(label: "VoicePlayer")
-    private var isStopped = false
+    let queue = DispatchQueue(label: "VoicePlayer") // tests wait for it
+    private var isStopped = false // only used on `queue`
 
-    private let nextAudio: () throws -> [Float]?
+    private let nextAudio: () throws -> [Int16]?
+    private let onError: (any Error) -> Void
 
-    init(nextAudio: @escaping () throws -> [Float]?) {
+    /// Both are called on a background queue.
+    ///
+    /// `nextAudio` should return `nil` when there's no more.
+    /// `onError` is called at most once, and nothing plays after it.
+    init(nextAudio: @escaping () throws -> [Int16]?, onError: @escaping (any Error) -> Void) {
         self.nextAudio = nextAudio
+        self.onError = onError
     }
 
     func start() throws {
@@ -117,7 +139,7 @@ final class VoicePlayer {
 
         // Enqueue 40ms of audio
         // TODO: can we reduce this latency?
-        queue.async {
+        queue.sync {
             for _ in 0..<4 {
                 self.queueNext()
             }
@@ -137,23 +159,26 @@ final class VoicePlayer {
         guard !isStopped else { return }
 
         do {
-            let samples = try self.nextAudio()
-            if (samples == nil) {
-                return
-            }
+            guard let samples = try nextAudio() else { return }
 
-            let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(samples!.count))!
-            buffer.frameLength = buffer.frameCapacity
-            buffer.floatChannelData![0].update(from: samples!, count: samples!.count)
-
-            // TODO: does this dry up if we have errors?
-            player.scheduleBuffer(buffer) {
-                // On completion: schedule queueNext
-                self.queue.async { self.queueNext() }
+            // On completion: schedule queueNext. Done through a queue, since player.stop() waits for these callbacks to complete.
+            //
+            // Weak, or playing would keep us alive after everyone else lets go.
+            player.scheduleBuffer(Self.buffer(samples)) { [weak self, queue] in
+                queue.async { self?.queueNext() }
             }
         } catch {
-            print("Error fetching next audio: \(error)")
-            return
+            Self.logger.error("Stopped playing voices: \(error, privacy: .public)")
+            isStopped = true
+            onError(error)
         }
+    }
+
+    static func buffer(_ samples: [Int16]) -> AVAudioPCMBuffer {
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
+        buffer.frameLength = buffer.frameCapacity
+        // AVAudioEngine wants floats from -1.0 to 1.0.
+        buffer.floatChannelData![0].update(from: samples.map { Float($0) / 32768.0 }, count: samples.count)
+        return buffer
     }
 }
