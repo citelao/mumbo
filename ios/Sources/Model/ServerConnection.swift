@@ -6,7 +6,9 @@ import os
 typealias OpenSession = (ServerLogin, any SessionListener) async throws -> any SessionProtocol
 
 /// Makes the player for a session's voices. Tests swap in a fake one.
-typealias MakePlayer = (any SessionProtocol, _ onError: @escaping (any Error) -> Void, _ onOutputChange: @escaping () -> Void?) -> any Player
+typealias MakePlayer = (
+    any SessionProtocol, _ onError: @escaping (any Error) -> Void, _ onOutputChange: @escaping () -> Void
+) -> any Player
 
 protocol Player {
     func start() throws
@@ -97,17 +99,12 @@ final class ServerConnection {
     private func startPlayer() {
         guard let mumbleSession = self.session, endReason == nil, !hasLeft else { return }
 
-        // We prefer the speaker!
-        // TODO: buggy.
-        // if session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) {
-        //     try session.overrideOutputAudioPort(.speaker)
-        // }
-
-        voicePlayer?.stop() // audio can start again, after a phone call
-        let player = makePlayer(mumbleSession,
+        voicePlayer?.stop() // we start again after a phone call, or when headphones come or go
+        let player = makePlayer(
+            mumbleSession,
             { [weak self] error in
                 Task { @MainActor in self?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
-            }, 
+            },
             { [weak self] in
                 Task { @MainActor in self?.startPlayer() }
             })
@@ -177,7 +174,9 @@ func openRealSession(_ login: ServerLogin, listener: any SessionListener) async 
         username: login.username, listener: listener)
 }
 
-func makeRealPlayer(_ session: any SessionProtocol, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void?) -> any Player {
+func makeRealPlayer(
+    _ session: any SessionProtocol, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void
+) -> any Player {
     VoicePlayer(nextAudio: { try session.nextAudio() }, onError: onError, onOutputChange: onOutputChange)
 }
 
@@ -213,16 +212,21 @@ final class VoicePlayer: Player {
 
     private let nextAudio: () throws -> [Int16]?
     private let onError: (any Error) -> Void
+    private let onOutputChange: () -> Void
 
     // Observer for AVAudioEngineConfigurationChange.
-    let onOutputChange: () -> Void?
     private var observer: (any NSObjectProtocol)?
 
-    /// Both are called on a background queue.
+    /// These are called on background threads.
     ///
     /// `nextAudio` should return `nil` when there's no more.
     /// `onError` is called at most once, and nothing plays after it.
-    init(nextAudio: @escaping () throws -> [Int16]?, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void?) {
+    /// `onOutputChange` means playback has stopped, e.g. because headphones were unplugged. The
+    /// caller should start a new player.
+    init(
+        nextAudio: @escaping () throws -> [Int16]?, onError: @escaping (any Error) -> Void,
+        onOutputChange: @escaping () -> Void
+    ) {
         self.nextAudio = nextAudio
         self.onError = onError
         self.onOutputChange = onOutputChange
@@ -237,7 +241,7 @@ final class VoicePlayer: Player {
 
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [onOutputChange] _ in 
+        ) { [onOutputChange] _ in
             onOutputChange()
         }
 

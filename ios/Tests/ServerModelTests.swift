@@ -342,8 +342,10 @@ final class FakeServer {
         return session
     }
 
-    func makePlayer(_ session: any SessionProtocol, onError: @escaping (any Error) -> Void) -> any Player {
-        let player = FakePlayer(onStart: startPlaying, onError: onError)
+    func makePlayer(
+        _ session: any SessionProtocol, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void
+    ) -> any Player {
+        let player = FakePlayer(onStart: startPlaying, onError: onError, onOutputChange: onOutputChange)
         players.append(player)
         return player
     }
@@ -352,11 +354,16 @@ final class FakeServer {
 final class FakePlayer: Player {
     let onStart: () throws -> Void
     let onError: (any Error) -> Void
+    let onOutputChange: () -> Void
     private(set) var isPlaying = false
 
-    init(onStart: @escaping () throws -> Void, onError: @escaping (any Error) -> Void) {
+    init(
+        onStart: @escaping () throws -> Void, onError: @escaping (any Error) -> Void,
+        onOutputChange: @escaping () -> Void
+    ) {
         self.onStart = onStart
         self.onError = onError
+        self.onOutputChange = onOutputChange
     }
 
     func start() throws {

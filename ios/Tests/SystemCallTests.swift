@@ -185,6 +185,37 @@ struct SystemCallTests {
         #expect(server.players.map(\.isPlaying) == [false, true]) // not both at once
     }
 
+    @Test func playsAgainWhenHeadphonesComeOrGo() async {
+        await model.join(login)
+        server.players[0].onOutputChange()
+        await deliverEvents()
+        #expect(server.players.map(\.isPlaying) == [false, true])
+
+        server.players.last?.onOutputChange()
+        await deliverEvents()
+        #expect(server.players.map(\.isPlaying) == [false, false, true])
+        #expect(!server.session.isDisconnected)
+        #expect(phone.requests.count == 1) // still the same call
+    }
+
+    @Test func failingToPlayAgainLeavesTheServerAndSaysWhy() async {
+        await model.join(login)
+        server.startPlaying = { throw SessionError.Failed(reason: "No speaker") }
+        server.players[0].onOutputChange()
+        await deliverEvents()
+        #expect(model.shownReason == "Couldn't play voices: No speaker")
+        #expect(hasLeft)
+    }
+
+    @Test func headphonesGoingAsWeDisconnectPlaysNothing() async {
+        await model.join(login)
+        server.players[0].onOutputChange()
+        model.disconnect() // before we've handled that
+        await deliverEvents()
+        #expect(server.players.count == 1)
+        #expect(hasLeft)
+    }
+
     @Test func audioTurningOnAfterBeingDroppedPlaysNothing() async {
         phone.activatesAudio = false
         await model.join(login)

@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 import os
 import Testing
 @testable import Mumbo
@@ -68,6 +68,30 @@ struct VoicePlayerTests {
         #expect(voices.errors == 1)
     }
 
+    /// As the system does when headphones come or go.
+    private func changeOutput(of engine: AVAudioEngine) {
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+    }
+
+    @Test func reportsOutputChangesUntilStopped() throws {
+        let player = voices.player()
+        try player.start()
+        changeOutput(of: player.engine)
+        #expect(voices.outputChanges == 1)
+
+        player.stop()
+        changeOutput(of: player.engine)
+        #expect(voices.outputChanges == 1)
+    }
+
+    @Test func ignoresOtherPlayersOutputChanges() throws {
+        let player = voices.player()
+        try player.start()
+        defer { player.stop() }
+        changeOutput(of: AVAudioEngine())
+        #expect(voices.outputChanges == 0)
+    }
+
     @Test func playingDoesNotKeepItAlive() async throws {
         weak var released: VoicePlayer?
         do {
@@ -85,10 +109,11 @@ struct VoicePlayerTests {
 /// Set `next` before playing; the rest is safe to use at any time.
 final class FakeVoices: @unchecked Sendable {
     var next: () throws -> [Int16]? = { Array(repeating: 0, count: 480) } // 10 ms of silence
-    private let counts = OSAllocatedUnfairLock(initialState: (asked: 0, errors: 0))
+    private let counts = OSAllocatedUnfairLock(initialState: (asked: 0, errors: 0, outputChanges: 0))
     private let asks = AsyncStream.makeStream(of: Void.self)
     var asked: Int { counts.withLock { $0.asked } }
     var errors: Int { counts.withLock { $0.errors } }
+    var outputChanges: Int { counts.withLock { $0.outputChanges } }
 
     func nextAudio() throws -> [Int16]? {
         counts.withLock { $0.asked += 1 }
@@ -104,6 +129,7 @@ final class FakeVoices: @unchecked Sendable {
     func player() -> VoicePlayer {
         VoicePlayer(
             nextAudio: { [self] in try nextAudio() },
-            onError: { [self] _ in counts.withLock { $0.errors += 1 } })
+            onError: { [self] _ in counts.withLock { $0.errors += 1 } },
+            onOutputChange: { [self] in counts.withLock { $0.outputChanges += 1 } })
     }
 }
