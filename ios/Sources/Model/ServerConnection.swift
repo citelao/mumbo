@@ -94,7 +94,7 @@ final class ServerConnection {
         systemCall?.end()
     }
 
-    func startPlayer() {
+    private func startPlayer() {
         guard let mumbleSession = self.session, endReason == nil, !hasLeft else { return }
 
         // We prefer the speaker!
@@ -151,7 +151,8 @@ extension ServerConnection : SystemCallDelegate {
         let session = AVAudioSession.sharedInstance()
         // TODO: `.defaultToSpeaker` seems to leave the call screen's speaker button stuck on, but
         // it's the only way we've found to reliably start on the speaker.
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
+        // `.voiceChat` should already allow Bluetooth, but AirPods only worked once we asked for it.
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
     }
 
     func callAudioStarted(session: AVAudioSession) {
