@@ -1,3 +1,4 @@
+import Foundation
 import os
 import Testing
 @testable import Mumbo
@@ -6,6 +7,12 @@ import Testing
 @Suite(.timeLimit(.minutes(1)))
 struct VoicePlayerTests {
     let voices = FakeVoices()
+
+    /// Without this, iOS silences us when the phone locks. The Simulator doesn't, so only this would notice.
+    @Test func isAllowedToPlayInTheBackground() {
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
+        #expect(modes?.contains("audio") == true)
+    }
 
     @Test func buffersHoldEverySampleAsAFloat() {
         let buffer = VoicePlayer.buffer([-32768, 0, 16384])
