@@ -27,6 +27,9 @@ final class ServerModel {
     private let systemCall: SystemCall
     private let askForMicrophone: () async -> Bool
 
+    /// Finishes once we've left the last server and its call has ended.
+    private var leaving: Task<Void, Never>?
+
     var connection: ServerConnection? {
         if case .connected(let connection) = state, !connection.hasLeft { connection } else { nil }
     }
@@ -47,8 +50,9 @@ final class ServerModel {
 
     /// Sets `state` to say how it went.
     func connect(_ login: ServerLogin) async {
-        connection?.disconnect()
+        leave()
         state = .connecting(login)
+        await leaving?.value // iOS only allows us one call
         let canSpeak = await askForMicrophone() // only shows a prompt the first time
         do {
             state = .connected(try await ServerConnection.open(
@@ -63,14 +67,18 @@ final class ServerModel {
         if case .failed = state { state = .disconnected }
     }
 
+    private func leave() {
+        if case .connected(let connection) = state { leaving = connection.disconnect() }
+    }
+
     func disconnect() {
-        connection?.disconnect()
+        leave()
         state = .disconnected
     }
 
     /// Whether we lost the connection without choosing to. Set to `false` to dismiss.
     var wasDropped: Bool {
         get { connection?.endReason != nil }
-        set { if !newValue, wasDropped { state = .disconnected } }
+        set { if !newValue, wasDropped { disconnect() } }
     }
 }

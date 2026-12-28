@@ -22,6 +22,64 @@ struct SystemCallTests {
         server.session.isDisconnected && phone.call == nil && !server.isPlaying
     }
 
+    // MARK: The sound when we leave
+
+    enum WayToLeave: CaseIterable { case disconnecting, tappingEnd, beingDropped }
+
+    private func leave(by leaving: WayToLeave) async {
+        switch leaving {
+        case .disconnecting: model.disconnect()
+        case .tappingEnd: await phone.tapEnd()
+        case .beingDropped: server.listeners[0].ended(reason: "Kicked")
+        }
+        await deliverEvents()
+    }
+
+    /// iOS turns the audio off when the call ends, but nobody should hear us in the meantime.
+    @Test(arguments: WayToLeave.allCases)
+    func leavingPlaysASoundBeforeEndingTheCall(leaving: WayToLeave) async {
+        let sound = AsyncStream.makeStream(of: Void.self)
+        server.finishPlaying = { for await _ in sound.stream {} }
+        await model.join(login)
+
+        await leave(by: leaving)
+        #expect(server.session.isDisconnected)
+        #expect(server.players.map(\.sounds) == [[.join, .leave]])
+        #expect(server.isPlaying)
+        if leaving == .tappingEnd {
+            #expect(phone.endTap?.isFulfilled == false)
+        } else {
+            #expect(phone.call != nil)
+        }
+
+        sound.continuation.finish()
+        await deliverEvents()
+        #expect(hasLeft)
+        #expect(phone.endTap?.isFulfilled != false)
+        #expect(server.players.map(\.sounds) == [[.join, .leave]]) // not again
+    }
+
+    /// iOS only allows us one call.
+    @Test(arguments: WayToLeave.allCases)
+    func rejoiningWaitsForTheLastCallToEnd(leaving: WayToLeave) async {
+        let sound = AsyncStream.makeStream(of: Void.self)
+        server.finishPlaying = { for await _ in sound.stream {} }
+        await model.join(login)
+        await leave(by: leaving)
+        if leaving == .beingDropped { model.wasDropped = false } // dismiss the alert
+
+        server.session = FakeSession()
+        let joining = Task { await model.join(login) }
+        await deliverEvents()
+        #expect(server.logins.count == 1)
+
+        sound.continuation.finish()
+        await joining.value
+        #expect(server.logins.count == 2)
+        #expect(server.players.map(\.isPlaying) == [false, true])
+        #expect(phone.call?.isConnected == true)
+    }
+
     // MARK: Starting
 
     @Test func joiningStartsACall() async {
@@ -391,7 +449,7 @@ struct SystemCallFailureTests {
     }
 
     @Test func thereIsNothingToEndBeforeACall() async {
-        phone.systemCall.end()
+        await phone.systemCall.end()
         await deliverEvents()
         #expect(phone.requests.isEmpty)
     }

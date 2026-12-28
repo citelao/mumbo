@@ -113,6 +113,25 @@ struct VoicePlayerTests {
         #expect(voices.asked > asked + 40)
     }
 
+    @Test func finishingPlaysTheWholeSoundThenStops() async throws {
+        let player = voices.player()
+        try player.start()
+        player.play(.join) // which shouldn't delay it
+
+        let started = ContinuousClock.now
+        await player.finish(playing: .leave)
+        #expect(ContinuousClock.now - started > .milliseconds(690))
+        #expect(ContinuousClock.now - started < .milliseconds(1300))
+        #expect(!player.engine.isRunning)
+    }
+
+    /// Such as when it couldn't start.
+    @Test func finishingWithoutHavingStartedDoesNotWait() async {
+        let started = ContinuousClock.now
+        await voices.player().finish(playing: .leave)
+        #expect(ContinuousClock.now - started < .milliseconds(300))
+    }
+
     /// Stopping can deadlock with a sound that's still playing.
     @Test func stopsDuringASound() async throws {
         for _ in 0..<20 {

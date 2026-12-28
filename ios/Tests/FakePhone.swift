@@ -13,12 +13,19 @@ final class FakePhone {
         var isMuted = false
     }
 
+    final class EndTap: CXEndCallAction {
+        private(set) var isFulfilled = false
+        override func fulfill() { isFulfilled = true }
+    }
+
     let systemCall: SystemCall
     private let provider: Provider
     private let controller: Controller
 
     /// The call that iOS is showing, if any.
     private(set) var call: Call?
+    /// The last tap on End. iOS turns the audio off once we fulfill it.
+    private(set) var endTap: EndTap?
     /// Every request the app made, oldest first.
     private(set) var requests: [CXAction] = []
     /// Refuses requests by throwing.
@@ -39,7 +46,9 @@ final class FakePhone {
     func tapEnd() async {
         guard let id = call?.id else { return }
         call = nil
-        systemCall.provider(provider, perform: CXEndCallAction(call: id))
+        let action = EndTap(call: id)
+        endTap = action
+        systemCall.provider(provider, perform: action)
         await deliverEvents()
     }
 

@@ -7,7 +7,9 @@ protocol SystemCallDelegate: AnyObject {
     func callStarted() throws
     func callAudioStarted(session: AVAudioSession)
     func callMuted(_ muted: Bool) throws
-    func callEnded()
+
+    /// iOS keeps the audio on until this returns.
+    func callEnded() async
 }
 
 @MainActor
@@ -73,17 +75,15 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
     }
 
     // Request the system to end a call
-    func end() {
+    func end() async {
         guard let id = id else { return }
-        Task {
-            let action = CXEndCallAction(call: id)
-            let transaction = CXTransaction(action: action)
-            do {
-                try await controller.request(transaction)
-            } catch {
-                Self.logger.error("Call end request failed: \(error, privacy: .public)")
-                provider.reportCall(with: id, endedAt: nil, reason: .failed)
-            }
+        let action = CXEndCallAction(call: id)
+        let transaction = CXTransaction(action: action)
+        do {
+            try await controller.request(transaction)
+        } catch {
+            Self.logger.error("Call end request failed: \(error, privacy: .public)")
+            provider.reportCall(with: id, endedAt: nil, reason: .failed)
         }
     }
 
@@ -97,7 +97,7 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
             action.fail()
             Self.logger.error("Call start failed: \(error, privacy: .public)")
             id = nil
-            delegate?.callEnded()
+            Task { await delegate?.callEnded() }
         }
     }
 
@@ -108,11 +108,16 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
 
     // End call!
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        if (action.callUUID == id) {
-            id = nil // first, so the delegate doesn't ask to end it again
-            delegate?.callEnded()
+        guard action.callUUID == id else {
+            action.fulfill()
+            return
         }
-        action.fulfill()
+
+        id = nil // first, so the delegate doesn't ask to end it again
+        Task {
+            await delegate?.callEnded()
+            action.fulfill() // last, since iOS then turns the audio off
+        }
     }
 
     // Mute & unmute
@@ -139,6 +144,6 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
     func providerDidReset(_ provider: CXProvider) {
         guard id != nil else { return }
         id = nil
-        delegate?.callEnded()
+        Task { await delegate?.callEnded() }
     }
 }

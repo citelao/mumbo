@@ -188,6 +188,7 @@ struct ServerModelTests {
         #expect(server.players.map(\.isPlaying) == [true])
 
         model.disconnect()
+        await deliverEvents()
         #expect(server.players.map(\.isPlaying) == [false])
     }
 
@@ -216,7 +217,7 @@ struct ServerModelTests {
         await deliverEvents()
         server.listeners[0].userLeft()
         await deliverEvents()
-        #expect(server.players.map(\.sounds) == [[.join]])
+        #expect(server.players.map(\.sounds) == [[.join, .leave]]) // only ours
     }
 
     enum Leaving: CaseIterable { case disconnecting, beingDropped, justConnectingElsewhere }
@@ -372,6 +373,8 @@ final class FakeServer {
     private(set) var players: [FakePlayer] = []
     var isPlaying: Bool { players.contains(where: \.isPlaying) }
     var startPlaying: () throws -> Void = {}
+    /// How long the last sound takes.
+    var finishPlaying: () async -> Void = { await Task.yield() }
     /// Whether we're allowed to use the microphone.
     var canSpeak = true
     private(set) var loginsWhenAsked: Int?
@@ -393,7 +396,8 @@ final class FakeServer {
     func makePlayer(
         _ session: any SessionProtocol, onError: @escaping (any Error) -> Void, onOutputChange: @escaping () -> Void
     ) -> any Player {
-        let player = FakePlayer(onStart: startPlaying, onError: onError, onOutputChange: onOutputChange)
+        let player = FakePlayer(
+            onStart: startPlaying, onFinish: finishPlaying, onError: onError, onOutputChange: onOutputChange)
         players.append(player)
         return player
     }
@@ -401,15 +405,17 @@ final class FakeServer {
 
 final class FakePlayer: Player {
     let onStart: () throws -> Void
+    let onFinish: () async -> Void
     let onError: (any Error) -> Void
     let onOutputChange: () -> Void
     private(set) var isPlaying = false
 
     init(
-        onStart: @escaping () throws -> Void, onError: @escaping (any Error) -> Void,
+        onStart: @escaping () throws -> Void, onFinish: @escaping () async -> Void, onError: @escaping (any Error) -> Void,
         onOutputChange: @escaping () -> Void
     ) {
         self.onStart = onStart
+        self.onFinish = onFinish
         self.onError = onError
         self.onOutputChange = onOutputChange
     }
@@ -423,6 +429,12 @@ final class FakePlayer: Player {
 
     private(set) var sounds: [Sound] = []
     func play(_ sound: Sound) { sounds.append(sound) }
+
+    func finish(playing sound: Sound) async {
+        play(sound)
+        await onFinish()
+        stop()
+    }
 }
 
 /// Only used from the main thread, except `nextAudio`.

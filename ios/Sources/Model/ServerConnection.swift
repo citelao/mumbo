@@ -14,6 +14,9 @@ protocol Player {
     func start() throws
     func stop()
     func play(_ sound: Sound)
+
+    /// Plays one last sound, then stops.
+    @MainActor func finish(playing sound: Sound) async
 }
 
 /// Short sounds to play over the voices.
@@ -22,6 +25,13 @@ enum Sound: String, CaseIterable {
     case leave = "sound_leave"
 
     var url: URL { Bundle.main.url(forResource: rawValue, withExtension: "mp3")! }
+
+    func buffer() throws -> AVAudioPCMBuffer {
+        let file = try AVAudioFile(forReading: url)
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: buffer)
+        return buffer
+    }
 }
 
 /// One connection to a server, and what's on it.
@@ -48,6 +58,11 @@ final class ServerConnection {
     private let makePlayer: MakePlayer
     private var voicePlayer: (any Player)?
     private var hasPlayedOurJoin = false
+
+    /// These are set once we've started leaving.
+    private var leaveSound: Task<Void, Never>?
+    private var leaving: Task<Void, Never>?
+
     private var systemCall: SystemCall?
 
     private init(serverName: String,
@@ -79,7 +94,7 @@ final class ServerConnection {
             if let reason = connection.endReason { throw SessionError.Failed(reason: reason) }
             connection.refresh() // we may join muted, which the call should show
         } catch {
-            connection.disconnect() // or we'd stay on the server
+            await connection.disconnect().value // or we'd stay on the server
             throw error
         }
         return connection
@@ -103,14 +118,27 @@ final class ServerConnection {
         refresh()
     }
 
-    func disconnect() {
+    /// Leaves the server right away, then plays a sound and ends the call. Wait for the result before
+    /// starting another call.
+    @discardableResult
+    func disconnect() -> Task<Void, Never> {
+        if let leaving { return leaving }
+
         session?.disconnect()
-        voicePlayer?.stop()
-        systemCall?.end()
+        let leaveSound = Task { [voicePlayer] () -> Void in
+            await voicePlayer?.finish(playing: .leave)
+        }
+        let leaving = Task { [systemCall] in
+            await leaveSound.value
+            await systemCall?.end()
+        }
+        self.leaveSound = leaveSound
+        self.leaving = leaving
+        return leaving
     }
 
     private func startPlayer() {
-        guard let mumbleSession = self.session, endReason == nil, !hasLeft else { return }
+        guard let mumbleSession = self.session, leaving == nil else { return }
 
         voicePlayer?.stop() // we start again after a phone call, or when headphones come or go
         let player = makePlayer(
@@ -133,7 +161,7 @@ final class ServerConnection {
     }
 
     fileprivate func play(_ sound: Sound) {
-        guard endReason == nil, !hasLeft else { return }
+        guard leaving == nil else { return }
         voicePlayer?.play(sound)
     }
 
@@ -189,9 +217,10 @@ extension ServerConnection : SystemCallDelegate {
         refresh()
     }
 
-    func callEnded() {
+    func callEnded() async {
         if endReason == nil { hasLeft = true } // otherwise we were dropped, and should say why
         disconnect()
+        await leaveSound?.value
     }
 }
 
@@ -336,16 +365,34 @@ final class VoicePlayer: Player {
         queue.async { [self] in
             guard !isStopped, !isPlayingSound else { return }
             do {
-                let file = try AVAudioFile(forReading: sound.url)
+                let buffer = try sound.buffer()
                 isPlayingSound = true
                 // Done through `queue`, since soundPlayer.stop() waits for this callback too.
-                soundPlayer.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self, queue] _ in
+                soundPlayer.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, queue] _ in
                     queue.async { self?.isPlayingSound = false }
                 }
             } catch {
                 Self.logger.error("Couldn't play \(sound.rawValue, privacy: .public): \(error, privacy: .public)")
             }
         }
+    }
+
+    @MainActor func finish(playing sound: Sound) async {
+        queue.sync { isStopped = true } // no more voices
+        if engine.isRunning {
+            do {
+                let buffer = try sound.buffer()
+                queue.sync { soundPlayer.scheduleBuffer(buffer, at: nil, options: .interrupts) }
+
+                // Wait for a fixed time rather than for the sound to finish, as it never would if iOS
+                // turned the audio off. Bluetooth can take a while to play what we give it.
+                let length = Double(buffer.frameLength) / buffer.format.sampleRate
+                try await Task.sleep(for: .seconds(length + AVAudioSession.sharedInstance().outputLatency + 0.05))
+            } catch {
+                Self.logger.error("Couldn't play \(sound.rawValue, privacy: .public): \(error, privacy: .public)")
+            }
+        }
+        stop()
     }
 
     private func queueNext() {
