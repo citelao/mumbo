@@ -12,6 +12,7 @@ struct VoicePlayerTests {
     @Test func isAllowedToPlayInTheBackground() {
         let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]
         #expect(modes?.contains("audio") == true)
+        #expect(modes?.contains("voip") == true) // or iOS refuses to start calls
     }
 
     @Test func buffersHoldEverySampleAsAFloat() {

@@ -26,7 +26,7 @@ final class ServerModel {
     private let systemCall: SystemCall
 
     var connection: ServerConnection? {
-        if case .connected(let connection) = state { connection } else { nil }
+        if case .connected(let connection) = state, !connection.hasLeft { connection } else { nil }
     }
 
     init(

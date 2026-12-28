@@ -5,7 +5,7 @@ import os
 @MainActor
 protocol SystemCallDelegate: AnyObject {
     func callStarted() throws
-    func callAudioStarted(session: AVAudioSession) throws
+    func callAudioStarted(session: AVAudioSession)
     func callMuted(_ muted: Bool) throws
     func callEnded()
 }
@@ -15,21 +15,27 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
     private static let logger = Logger(subsystem: "com.citelao.mumbo.native", category: "SystemCall")
 
     private let provider: CXProvider
-    private let controller = CXCallController()
+    private let controller: CXCallController
     private var id: UUID?
+    private var isMuted = false // what we last told iOS, or it told us
 
     weak var delegate: SystemCallDelegate?
 
-    override init() {
+    /// Tests pass fakes, to stand in for iOS.
+    init(provider: CXProvider? = nil, controller: CXCallController? = nil) {
+        self.provider = provider ?? CXProvider(configuration: Self.configuration)
+        self.controller = controller ?? CXCallController()
+        super.init()
+        self.provider.setDelegate(self, queue: nil)
+    }
+
+    private static var configuration: CXProviderConfiguration {
         let configuration = CXProviderConfiguration()
         configuration.maximumCallGroups = 1
         configuration.maximumCallsPerCallGroup = 1
         configuration.supportedHandleTypes = [.generic]
         configuration.includesCallsInRecents = false
-
-        provider = CXProvider(configuration: configuration)
-        super.init()
-        provider.setDelegate(self, queue: nil)
+        return configuration
     }
 
     // Request the system to start a call
@@ -41,17 +47,26 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
             let action = CXStartCallAction(call: id, handle: handle)
             let transaction = CXTransaction(action: action)
             try await controller.request(transaction)
+            isMuted = false // calls start unmuted
         } catch {
             self.id = nil
             throw error
         }
     }
 
-    func requestMute(_ muted: Bool) async throws {
-        guard let id = id else { return }
-        let action = CXSetMutedCallAction(call: id, muted: muted)
-        let transaction = CXTransaction(action: action)
-        try await controller.request(transaction)
+    // Show whether we're muted on the system's call screen
+    func setMuted(_ muted: Bool) {
+        guard let id = id, muted != isMuted else { return }
+        isMuted = muted
+        Task {
+            let action = CXSetMutedCallAction(call: id, muted: muted)
+            let transaction = CXTransaction(action: action)
+            do {
+                try await controller.request(transaction)
+            } catch {
+                Self.logger.error("Call mute request failed: \(error, privacy: .public)")
+            }
+        }
     }
 
     // Request the system to end a call
@@ -78,30 +93,28 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
         } catch {
             action.fail()
             Self.logger.error("Call start failed: \(error, privacy: .public)")
+            id = nil
+            delegate?.callEnded()
         }
     }
 
     // Audio began
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
-        do {
-            try delegate?.callAudioStarted(session: audioSession)
-        } catch {
-            Self.logger.error("Call audio start failed: \(error, privacy: .public)")
-            // TODO: more error handling?
-        }
+        delegate?.callAudioStarted(session: audioSession)
     }
 
     // End call!
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         if (action.callUUID == id) {
+            id = nil // first, so the delegate doesn't ask to end it again
             delegate?.callEnded()
-            id = nil
         }
         action.fulfill()
     }
 
     // Mute & unmute
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        isMuted = action.isMuted // first, so the delegate doesn't ask for it again
         do {
             try delegate?.callMuted(action.isMuted)
             action.fulfill()
@@ -111,7 +124,10 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
         }
     }
 
+    // iOS forgot about every call
     func providerDidReset(_ provider: CXProvider) {
-        
+        guard id != nil else { return }
+        id = nil
+        delegate?.callEnded()
     }
 }

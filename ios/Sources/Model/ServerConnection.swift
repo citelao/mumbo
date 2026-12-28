@@ -29,6 +29,9 @@ final class ServerConnection {
     /// Why the connection ended, once it has.
     private(set) var endReason: String?
 
+    /// Whether the system ended the call, e.g. because we tapped End on its call screen.
+    private(set) var hasLeft = false
+
     /// `nil` only while opening.
     private var session: (any SessionProtocol)?
     private let makePlayer: MakePlayer
@@ -57,6 +60,9 @@ final class ServerConnection {
             // This will start a call, and our delegate will handle creating the audio player.
             systemCall.delegate = connection
             try await systemCall.start(serverName: login.server)
+            // Or while the call was starting.
+            if let reason = connection.endReason { throw SessionError.Failed(reason: reason) }
+            connection.refresh() // we may join muted, which the call should show
         } catch {
             connection.disconnect() // or we'd stay on the server
             throw error
@@ -65,15 +71,12 @@ final class ServerConnection {
     }
 
     func toggleMute() {
-        guard let systemCall else { return }
-        Task {
-            do {
-                try await systemCall.requestMute(!isSelfMuted)
-            } catch {
-                Self.logger.error("Couldn't change mute: \(error, privacy: .public)")
-            }
-            refresh() // rather than wait for the server to confirm
+        do {
+            try session?.setSelfMute(mute: !isSelfMuted)
+        } catch {
+            Self.logger.error("Couldn't change mute: \(error, privacy: .public)")
         }
+        refresh() // rather than wait for the server to confirm
     }
 
     func toggleDeafen() {
@@ -95,6 +98,7 @@ final class ServerConnection {
         guard let session else { return }
         isSelfMuted = session.isSelfMuted()
         isSelfDeafened = session.isSelfDeafened()
+        systemCall?.setMuted(isSelfMuted)
 
         // TODO: better sorting
         var users = session.users().sorted { $0.session < $1.session }
@@ -120,13 +124,13 @@ extension ServerConnection : SystemCallDelegate {
         // Before the call starts, we configure the audio session for voice chat.
         // TODO: more options?
         let session = AVAudioSession.sharedInstance()
-        // TODO: This locks us to the speaker, which we want to avoid.
+        // TODO: `.defaultToSpeaker` seems to leave the call screen's speaker button stuck on, but
+        // it's the only way we've found to reliably start on the speaker.
         try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
-        // try session.setCategory(.playAndRecord, mode: .voiceChat)
     }
 
-    func callAudioStarted(session: AVAudioSession) throws {
-        guard let mumbleSession = self.session else { return }
+    func callAudioStarted(session: AVAudioSession) {
+        guard let mumbleSession = self.session, endReason == nil, !hasLeft else { return }
 
         // We prefer the speaker!
         // TODO: buggy.
@@ -134,11 +138,16 @@ extension ServerConnection : SystemCallDelegate {
         //     try session.overrideOutputAudioPort(.speaker)
         // }
 
+        voicePlayer?.stop() // audio can start again, after a phone call
         let player = makePlayer(mumbleSession) { [weak self] error in
             Task { @MainActor in self?.ended(reason: "Couldn't play voices: \(error.displayMessage)") }
         }
         self.voicePlayer = player
-        try player.start()
+        do {
+            try player.start()
+        } catch {
+            ended(reason: "Couldn't play voices: \(error.displayMessage)")
+        }
     }
 
     func callMuted(_ muted: Bool) throws {
@@ -148,7 +157,8 @@ extension ServerConnection : SystemCallDelegate {
     }
 
     func callEnded() {
-        // Handle call ended
+        if endReason == nil { hasLeft = true } // otherwise we were dropped, and should say why
+        disconnect()
     }
 }
 

@@ -4,15 +4,18 @@ import Testing
 @MainActor
 struct ServerModelTests {
     let server = FakeServer()
+    let phone = FakePhone()
     let model: ServerModel
 
     init() {
-        model = ServerModel(recentServers: .empty(), openSession: server.open, makePlayer: server.makePlayer)
+        model = ServerModel(
+            recentServers: .empty(), openSession: server.open, makePlayer: server.makePlayer,
+            systemCall: phone.systemCall)
     }
 
     @Test func connectingShowsTheServersContents() async {
         server.session.fakeUsers = [user(2), user(1)]
-        await model.connect(login)
+        await model.join(login)
 
         #expect(model.connection?.serverName == "example.com")
         #expect(model.connection?.users.map(\.session) == [1, 2])
@@ -21,7 +24,7 @@ struct ServerModelTests {
 
     @Test func failingToConnectSaysWhyUntilDismissed() async {
         server.duringConnect = { _ in throw SessionError.Rejected(reason: "Wrong password") }
-        await model.connect(login)
+        await model.join(login)
 
         #expect(model.state.failureMessage == "Wrong password")
         #expect(model.state.connectingTo == nil)
@@ -32,7 +35,7 @@ struct ServerModelTests {
     }
 
     @Test func changesUpdateUsers() async {
-        await model.connect(login)
+        await model.join(login)
         server.session.fakeUsers = [user(1), user(2)]
         server.listeners[0].changed()
         await deliverEvents()
@@ -45,14 +48,14 @@ struct ServerModelTests {
             listener.changed()
             await deliverEvents()
         }
-        await model.connect(login)
+        await model.join(login)
 
         #expect(model.connection?.users.map(\.session) == [1])
     }
 
     @Test(arguments: [("Kicked", "Kicked"), (nil, "The server closed the connection.")] as [(String?, String)])
     func beingDroppedSaysWhyUntilDismissed(reason: String?, shown: String) async {
-        await model.connect(login)
+        await model.join(login)
         server.listeners[0].ended(reason: reason)
         await deliverEvents()
 
@@ -69,12 +72,12 @@ struct ServerModelTests {
             await deliverEvents()
         }
 
-        await model.connect(login)
+        await model.join(login)
         #expect(model.state.failureMessage == "Kicked")
     }
 
     @Test func disconnectingIsNotADrop() async {
-        await model.connect(login)
+        await model.join(login)
         model.disconnect()
         #expect(server.session.isDisconnected)
 
@@ -86,9 +89,9 @@ struct ServerModelTests {
     }
 
     @Test func anOldConnectionEndingDoesNotAffectTheNewOne() async {
-        await model.connect(login)
+        await model.join(login)
         model.disconnect()
-        await model.connect(login)
+        await model.join(login)
         server.listeners[0].ended(reason: nil)
         await deliverEvents()
 
@@ -108,8 +111,9 @@ struct ServerModelTests {
                 return fake
             }
             let model = ServerModel(
-                recentServers: .empty(), openSession: openSession, makePlayer: server.makePlayer)
-            await model.connect(login)
+                recentServers: .empty(), openSession: openSession, makePlayer: server.makePlayer,
+                systemCall: phone.systemCall)
+            await model.join(login)
             #expect(session != nil)
         }
         #expect(listener != nil)
@@ -119,21 +123,23 @@ struct ServerModelTests {
     /// `fakeUsers` stays as it was, like a server that hasn't replied yet.
     @Test func mutingShowsBeforeTheServerConfirms() async {
         server.session.fakeUsers = [user(1, isMe: true), user(2)]
-        await model.connect(login)
+        await model.join(login)
         #expect(model.connection?.isSelfMuted == false)
 
         model.connection?.toggleMute()
+        await deliverEvents()
         #expect(model.connection?.isSelfMuted == true)
         #expect(model.connection?.users.map(\.isMuted) == [true, false])
 
         model.connection?.toggleMute()
+        await deliverEvents()
         #expect(model.connection?.isSelfMuted == false)
         #expect(model.connection?.users.map(\.isMuted) == [false, false])
     }
 
     @Test func deafeningShowsBeforeTheServerConfirms() async {
         server.session.fakeUsers = [user(1, isMe: true), user(2)]
-        await model.connect(login)
+        await model.join(login)
 
         model.connection?.toggleDeafen()
         #expect(model.connection?.isSelfDeafened == true)
@@ -149,18 +155,20 @@ struct ServerModelTests {
         me.mute = true
         server.session.fakeUsers = [me]
         server.session.isMuted = true
-        await model.connect(login)
+        await model.join(login)
 
         model.connection?.toggleMute()
+        await deliverEvents()
         #expect(model.connection?.isSelfMuted == false)
         #expect(model.connection?.users.map(\.isMuted) == [true])
     }
 
     @Test func failingToMuteOrDeafenChangesNothing() async {
         server.session.fakeUsers = [user(1, isMe: true)]
-        await model.connect(login)
+        await model.join(login)
         server.session.muteError = SessionError.Failed(reason: "Disconnected")
         model.connection?.toggleMute()
+        await deliverEvents()
         model.connection?.toggleDeafen()
 
         #expect(model.connection?.isSelfMuted == false)
@@ -169,7 +177,7 @@ struct ServerModelTests {
     }
 
     @Test func playsVoicesUntilDisconnecting() async {
-        await model.connect(login)
+        await model.join(login)
         #expect(server.players.map(\.isPlaying) == [true])
 
         model.disconnect()
@@ -181,9 +189,10 @@ struct ServerModelTests {
     /// With the real player, so this would also catch one that carries on after `stop`.
     @Test(.timeLimit(.minutes(1)), arguments: Leaving.allCases, ["example.com", "other.example.com"])
     func connectingAgainOnlyPlaysTheNewSession(after leaving: Leaving, to nextServer: String) async {
-        let model = ServerModel(recentServers: .empty(), openSession: server.open)
+        let model = ServerModel(
+            recentServers: .empty(), openSession: server.open, systemCall: phone.systemCall)
         let old = server.session
-        await model.connect(login)
+        await model.join(login)
         await old.voices.waitForAsks(10)
 
         switch leaving {
@@ -196,7 +205,7 @@ struct ServerModelTests {
         server.session = FakeSession()
         var next = login
         next.server = nextServer
-        await model.connect(next)
+        await model.join(next)
 
         #expect(old.isDisconnected)
         let oldAsks = old.voices.asked
@@ -208,23 +217,24 @@ struct ServerModelTests {
     }
 
     @Test func beingDroppedStopsPlaying() async {
-        await model.connect(login)
+        await model.join(login)
         server.listeners[0].ended(reason: "Kicked")
         await deliverEvents()
 
         #expect(server.players.map(\.isPlaying) == [false])
     }
 
-    @Test func failingToStartPlayingLeavesTheServer() async {
+    @Test func failingToStartPlayingLeavesTheServerAndSaysWhy() async {
         server.startPlaying = { throw SessionError.Failed(reason: "No speaker") }
-        await model.connect(login)
+        await model.join(login)
 
-        #expect(model.state.failureMessage == "No speaker")
+        #expect(model.shownReason == "Couldn't play voices: No speaker")
         #expect(server.session.isDisconnected)
+        #expect(phone.call == nil)
     }
 
     @Test func failingWhilePlayingLeavesTheServerAndSaysWhy() async {
-        await model.connect(login)
+        await model.join(login)
         server.players[0].onError(SessionError.Failed(reason: "Bad audio"))
         await deliverEvents()
         server.listeners[0].ended(reason: nil) // as Rust does once we disconnect
@@ -237,35 +247,35 @@ struct ServerModelTests {
 
     @Test func onlyRemembersServersThatWorked() async {
         server.duringConnect = { _ in throw SessionError.Rejected(reason: "Wrong password") }
-        await model.connect(login)
+        await model.join(login)
         #expect(model.recentServers.servers.isEmpty)
 
         server.duringConnect = { _ in }
-        await model.connect(login)
+        await model.join(login)
         #expect(model.recentServers.servers == [KnownServer(login)])
     }
 
     @Test func saysWhichServerItsConnectingTo() async {
         var during: ServerLogin?
         server.duringConnect = { _ in during = model.state.connectingTo }
-        await model.connect(login)
+        await model.join(login)
 
         #expect(during == login)
         #expect(model.state.connectingTo == nil)
     }
 
     @Test func fixingAFailureClearsItAndUpdatesTheServer() async {
-        await model.connect(login)
+        await model.join(login)
         model.disconnect()
         server.duringConnect = { _ in throw SessionError.Rejected(reason: "Wrong password") }
-        await model.connect(login)
+        await model.join(login)
         #expect(model.recentServers.servers == [KnownServer(login)]) // failing doesn't forget it
 
         var failureDuringRetry: String?
         server.duringConnect = { _ in failureDuringRetry = model.state.failureMessage }
         var fixed = login
         fixed.password = "new"
-        await model.connect(fixed)
+        await model.join(fixed)
 
         #expect(failureDuringRetry == nil)
         #expect(model.connection != nil)
@@ -273,31 +283,43 @@ struct ServerModelTests {
     }
 
     @Test func dismissingAFailureLeavesAConnectionAlone() async {
-        await model.connect(login)
+        await model.join(login)
         model.dismissFailure()
         #expect(model.connection != nil)
     }
 
     @Test func canReconnectAfterBeingDropped() async {
-        await model.connect(login)
+        await model.join(login)
         server.listeners[0].ended(reason: "Kicked")
         await deliverEvents()
-        await model.connect(login)
+        await model.join(login)
 
         #expect(model.connection != nil)
         #expect(!model.wasDropped)
     }
 }
 
-private let login = ServerLogin(server: "example.com", port: nil, password: nil, username: "Ben")
+let login = ServerLogin(server: "example.com", port: nil, password: nil, username: "Ben")
 
-private func user(_ session: UInt32, isMe: Bool = false) -> User {
+func user(_ session: UInt32, isMe: Bool = false) -> User {
     User(session: session, name: "Frend", channelId: 0, isMe: isMe)
 }
 
 /// Events hop to the main thread in order, so one queued now runs after them.
-@MainActor private func deliverEvents() async {
-    await Task { @MainActor in }.value
+/// Several times, since handling one can queue another.
+@MainActor func deliverEvents() async {
+    for _ in 0..<20 { await Task { @MainActor in }.value }
+}
+
+extension ServerModel {
+    /// Connects, then lets iOS start the call.
+    func join(_ login: ServerLogin) async {
+        await connect(login)
+        await deliverEvents()
+    }
+
+    /// Why we aren't connected: in the alert, or in the form if we never got that far.
+    var shownReason: String? { connection?.endReason ?? state.failureMessage }
 }
 
 @MainActor
@@ -308,12 +330,14 @@ final class FakeServer {
     private(set) var listeners: [any SessionListener] = []
     private(set) var logins: [ServerLogin] = []
     private(set) var players: [FakePlayer] = []
+    var isPlaying: Bool { players.contains(where: \.isPlaying) }
     var startPlaying: () throws -> Void = {}
     var duringConnect: (any SessionListener) async throws -> Void = { _ in }
 
     func open(_ login: ServerLogin, listener: any SessionListener) async throws -> any SessionProtocol {
         listeners.append(listener)
         logins.append(login)
+        await deliverEvents() // a real server takes a moment
         try await duringConnect(listener)
         return session
     }
@@ -348,15 +372,17 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     let voices = FakeVoices()
     var fakeUsers = [user(1)]
     private(set) var isDisconnected = false
+    /// Only by muting; being deafened mutes too.
     var isMuted = false
     var isDeafened = false
     var muteError: SessionError?
 
-    func isSelfMuted() -> Bool { isMuted }
+    func isSelfMuted() -> Bool { isMuted || isDeafened }
     func isSelfDeafened() -> Bool { isDeafened }
     func setSelfMute(mute: Bool) throws {
         if let muteError { throw muteError }
         isMuted = mute
+        if !mute { isDeafened = false }
     }
     func setSelfDeaf(deafened: Bool) throws {
         if let muteError { throw muteError }
