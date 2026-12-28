@@ -28,6 +28,8 @@ targets:
       path: Sources/Info.plist
       properties:
         UILaunchScreen: {}
+        UIBackgroundModes:
+          - audio
         NSLocalNetworkUsageDescription: mumbo connects to Mumble servers on your network.
     settings:
       base:
