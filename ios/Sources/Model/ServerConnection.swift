@@ -193,12 +193,7 @@ final class VoicePlayer: Player {
     }
 
     func start() throws {
-        // Set up the audio.
-        // TODO: more options?
-        // let session = AVAudioSession.sharedInstance()
-        // try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker])
-        // try session.setActive(true)
-
+        // The AVAudioSession is set up on call start.
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: Self.format)
         try engine.start()
