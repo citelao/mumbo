@@ -191,6 +191,34 @@ struct ServerModelTests {
         #expect(server.players.map(\.isPlaying) == [false])
     }
 
+    @Test func playsSoundsWhenAnyoneJoinsOrLeaves() async {
+        await model.join(login)
+        #expect(server.players.map(\.sounds) == [[.join]]) // us
+
+        server.listeners[0].userJoined()
+        await deliverEvents()
+        server.listeners[0].userLeft()
+        await deliverEvents()
+        #expect(server.players.map(\.sounds) == [[.join, .join, .leave]])
+    }
+
+    @Test func onlyPlaysOurJoinOnce() async {
+        await model.join(login)
+        await phone.activateAudio() // as after a phone call
+        server.players.last?.onOutputChange()
+        await deliverEvents()
+        #expect(server.players.map(\.sounds) == [[.join], [], []])
+    }
+
+    @Test func playsNoSoundsAfterBeingDropped() async {
+        await model.join(login)
+        server.listeners[0].ended(reason: "Kicked")
+        await deliverEvents()
+        server.listeners[0].userLeft()
+        await deliverEvents()
+        #expect(server.players.map(\.sounds) == [[.join]])
+    }
+
     enum Leaving: CaseIterable { case disconnecting, beingDropped, justConnectingElsewhere }
 
     /// With the real player, so this would also catch one that carries on after `stop`.
@@ -392,6 +420,9 @@ final class FakePlayer: Player {
     }
 
     func stop() { isPlaying = false }
+
+    private(set) var sounds: [Sound] = []
+    func play(_ sound: Sound) { sounds.append(sound) }
 }
 
 /// Only used from the main thread, except `nextAudio`.

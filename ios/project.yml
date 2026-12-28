@@ -17,7 +17,10 @@ targets:
     sources:
       - Sources
       - Generated
-      - ../assets/macos_icon.icon # shared with the Tauri app
+      # shared with the Tauri app
+      - ../assets/macos_icon.icon
+      - ../assets/sound_join.mp3
+      - ../assets/sound_leave.mp3
     preBuildScripts:
       - name: Build Rust
         script: ./build-rust.sh

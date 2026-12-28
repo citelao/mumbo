@@ -195,8 +195,25 @@ pub trait SessionListener: Send + Sync {
     /// Users or channels changed; read them again.
     fn changed(&self);
 
+    /// Someone else joined the server. `changed` is called too.
+    fn user_joined(&self);
+
+    /// Someone else left the server. `changed` is called too.
+    fn user_left(&self);
+
     /// Session ended; reason may be provided.
     fn ended(&self, reason: Option<String>);
+}
+
+/// Tells `listener` about anything but a disconnection.
+fn report(event: &MumbleEvent, listener: &dyn SessionListener) {
+    match event {
+        MumbleEvent::UserJoined { .. } => listener.user_joined(),
+        // We only "leave" when kicked, and then we're disconnected too.
+        MumbleEvent::UserLeft { user, .. } if !user.is_me => listener.user_left(),
+        _ => {}
+    }
+    listener.changed();
 }
 
 #[derive(uniffi::Object)]
@@ -238,7 +255,7 @@ impl Session {
             while let Some(event) = events.recv().await {
                 match event {
                     MumbleEvent::Disconnected { reason: why } => reason = why,
-                    _ => listener.changed(),
+                    event => report(&event, listener.as_ref()),
                 }
             }
             listener.ended(reason);
@@ -371,7 +388,38 @@ mod tests {
     struct IgnoreEvents;
     impl SessionListener for IgnoreEvents {
         fn changed(&self) {}
+        fn user_joined(&self) {}
+        fn user_left(&self) {}
         fn ended(&self, _reason: Option<String>) {}
+    }
+
+    #[derive(Default)]
+    struct RecordCalls(Mutex<Vec<&'static str>>);
+    impl SessionListener for RecordCalls {
+        fn changed(&self) {
+            self.0.lock().unwrap().push("changed");
+        }
+        fn user_joined(&self) {
+            self.0.lock().unwrap().push("joined");
+        }
+        fn user_left(&self) {
+            self.0.lock().unwrap().push("left");
+        }
+        fn ended(&self, _reason: Option<String>) {}
+    }
+
+    #[test]
+    fn reports_other_people_joining_and_leaving() {
+        let calls = |event| {
+            let listener = RecordCalls::default();
+            report(&event, &listener);
+            listener.0.into_inner().unwrap()
+        };
+        let user = |is_me| state::User { is_me, ..Default::default() };
+        assert_eq!(calls(MumbleEvent::UserJoined { user: user(false) }), ["joined", "changed"]);
+        assert_eq!(calls(MumbleEvent::UserLeft { user: user(false), removal: None }), ["left", "changed"]);
+        assert_eq!(calls(MumbleEvent::UserLeft { user: user(true), removal: None }), ["changed"], "we were kicked");
+        assert_eq!(calls(MumbleEvent::UsersChanged), ["changed"]);
     }
 
     /// Others should see that we can't speak yet. Deafened, the server wouldn't

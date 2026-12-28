@@ -92,6 +92,39 @@ struct VoicePlayerTests {
         #expect(voices.outputChanges == 0)
     }
 
+    /// A sound in another format would crash the app when played.
+    @Test(arguments: Sound.allCases) func soundsAreInTheFormatWePlay(sound: Sound) throws {
+        #expect(try AVAudioFile(forReading: sound.url).processingFormat == VoicePlayer.soundFormat)
+    }
+
+    private func isPlayingSound(_ player: VoicePlayer) -> Bool { player.queue.sync { player.isPlayingSound } }
+
+    @Test(arguments: Sound.allCases) func soundsPlayOverTheVoicesThenFinish(sound: Sound) async throws {
+        let player = voices.player()
+        try player.start()
+        defer { player.stop() }
+        player.play(sound)
+        #expect(isPlayingSound(player))
+
+        let asked = voices.asked
+        let started = ContinuousClock.now
+        while isPlayingSound(player), !Task.isCancelled { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(ContinuousClock.now - started > .milliseconds(500)) // they last 0.7 seconds
+        #expect(voices.asked > asked + 40)
+    }
+
+    /// Stopping can deadlock with a sound that's still playing.
+    @Test func stopsDuringASound() async throws {
+        for _ in 0..<20 {
+            let player = voices.player()
+            try player.start()
+            player.play(.join)
+            await voices.waitForAsks(6)
+            player.stop()
+            player.play(.leave) // nor should this do anything
+        }
+    }
+
     @Test func playingDoesNotKeepItAlive() async throws {
         weak var released: VoicePlayer?
         do {

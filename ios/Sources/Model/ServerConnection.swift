@@ -13,6 +13,15 @@ typealias MakePlayer = (
 protocol Player {
     func start() throws
     func stop()
+    func play(_ sound: Sound)
+}
+
+/// Short sounds to play over the voices.
+enum Sound: String, CaseIterable {
+    case join = "sound_join"
+    case leave = "sound_leave"
+
+    var url: URL { Bundle.main.url(forResource: rawValue, withExtension: "mp3")! }
 }
 
 /// One connection to a server, and what's on it.
@@ -38,6 +47,7 @@ final class ServerConnection {
     private var session: (any SessionProtocol)?
     private let makePlayer: MakePlayer
     private var voicePlayer: (any Player)?
+    private var hasPlayedOurJoin = false
     private var systemCall: SystemCall?
 
     private init(serverName: String,
@@ -122,6 +132,11 @@ final class ServerConnection {
         }
     }
 
+    fileprivate func play(_ sound: Sound) {
+        guard endReason == nil, !hasLeft else { return }
+        voicePlayer?.play(sound)
+    }
+
     fileprivate func refresh() {
         guard let session else { return }
         isSelfMuted = session.isSelfMuted()
@@ -160,6 +175,12 @@ extension ServerConnection : SystemCallDelegate {
 
     func callAudioStarted(session: AVAudioSession) {
         startPlayer()
+
+        // The audio also starts again after a phone call, but we only joined once.
+        if !hasPlayedOurJoin {
+            hasPlayedOurJoin = true
+            play(.join)
+        }
     }
 
     func callMuted(_ muted: Bool) throws {
@@ -218,6 +239,14 @@ private final class Listener: SessionListener {
         Task { @MainActor [connection] in connection?.refresh() }
     }
 
+    func userJoined() {
+        Task { @MainActor [connection] in connection?.play(.join) }
+    }
+
+    func userLeft() {
+        Task { @MainActor [connection] in connection?.play(.leave) }
+    }
+
     func ended(reason: String?) {
         Task { @MainActor [connection] in connection?.ended(reason: reason) }
     }
@@ -230,11 +259,14 @@ final class VoicePlayer: Player {
 
     // Audio session
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    static let soundFormat = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
     let engine = AVAudioEngine() // tests use these
     let player = AVAudioPlayerNode()
+    private let soundPlayer = AVAudioPlayerNode()
 
     let queue = DispatchQueue(label: "VoicePlayer") // tests wait for it
     private var isStopped = false // only used on `queue`
+    private(set) var isPlayingSound = false // only used on `queue`
 
     private let nextAudio: () throws -> [Int16]?
     private let microphone: Microphone?
@@ -265,8 +297,11 @@ final class VoicePlayer: Player {
         try microphone?.attach(to: engine)
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: Self.format)
+        engine.attach(soundPlayer)
+        engine.connect(soundPlayer, to: engine.mainMixerNode, format: Self.soundFormat)
         try engine.start()
         player.play()
+        soundPlayer.play() // silent until we give it a sound
 
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
@@ -292,7 +327,25 @@ final class VoicePlayer: Player {
             isStopped = true
         }
         player.stop()
+        soundPlayer.stop()
         engine.stop()
+    }
+
+    /// Skips the sound if another is playing, so lots of people joining at once don't pile up.
+    func play(_ sound: Sound) {
+        queue.async { [self] in
+            guard !isStopped, !isPlayingSound else { return }
+            do {
+                let file = try AVAudioFile(forReading: sound.url)
+                isPlayingSound = true
+                // Done through `queue`, since soundPlayer.stop() waits for this callback too.
+                soundPlayer.scheduleFile(file, at: nil, completionCallbackType: .dataPlayedBack) { [weak self, queue] _ in
+                    queue.async { self?.isPlayingSound = false }
+                }
+            } catch {
+                Self.logger.error("Couldn't play \(sound.rawValue, privacy: .public): \(error, privacy: .public)")
+            }
+        }
     }
 
     private func queueNext() {
