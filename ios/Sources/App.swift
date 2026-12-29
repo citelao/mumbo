@@ -322,6 +322,14 @@ struct ConversationView: View {
             }
             .navigationTitle("\(serverName)")
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        ChatView(channelName: "Games")
+                    } label: {
+                        Label("Chat", systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
+
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button(isMuted ? "Unmute" : "Mute", systemImage: isMuted ? "mic.slash.fill" : "mic.fill") {
                         onToggleMute()
