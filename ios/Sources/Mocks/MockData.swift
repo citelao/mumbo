@@ -59,3 +59,67 @@ extension ServerModel {
         }
     }
 }
+
+extension PublicServer {
+    static let mocks = [
+        PublicServer(name: "Maple Lounge", countryCode: "CA", host: "maple.example.com"),
+        PublicServer(name: "Northern Lights Gaming", countryCode: "CA", host: "north.example.com"),
+        PublicServer(name: "Board Game Night", countryCode: "US", host: "boardgames.example.com"),
+        PublicServer(name: "Late Night Gamers", countryCode: "US", host: "night.example.com", port: 12345),
+        PublicServer(name: "Old Faithful", countryCode: "US", host: "old.example.com"), // no reply
+        PublicServer(name: "Quiet Study Room", countryCode: "US", host: "study.example.com"), // empty
+        PublicServer(name: "Raid Planning", countryCode: "US", host: "raid.example.com"),
+        PublicServer(name: "The Extremely Friendly Community With A Really Long Name That Needs Several Lines", countryCode: "US", host: "long.example.com"),
+        PublicServer(name: "Weekend Pilots", countryCode: "US", host: "pilots.example.com"),
+        PublicServer(name: "Café Vocal", countryCode: "FR", host: "cafe.example.com"),
+        PublicServer(name: "Les Joueurs du Soir", countryCode: "FR", host: "soir.example.com"),
+        PublicServer(name: "Funkrunde", countryCode: "DE", host: "funk.example.com"),
+        PublicServer(name: "Spieleabend", countryCode: "DE", host: "spiele.example.com"),
+        PublicServer(name: "Canal Boat Gamers", countryCode: "NL", host: "canal.example.com"),
+        PublicServer(name: "Open Source Hangout", countryCode: "NL", host: "oss.example.com"),
+        PublicServer(name: "Fjord Radio", countryCode: "NO", host: "fjord.example.com"),
+        PublicServer(name: "Tea and Tactics", countryCode: "GB", host: "tea.example.com"),
+        PublicServer(name: "Lantern Voice", countryCode: "JP", host: "lantern.example.com"),
+        PublicServer(name: "Midnight Game Club", countryCode: "JP", host: "midnight.example.com"),
+        PublicServer(name: "Harbour Chat", countryCode: "SG", host: "harbour.example.com"),
+        PublicServer(name: "Jogos da Noite", countryCode: "BR", host: "jogos.example.com"),
+        PublicServer(name: "Montaña", countryCode: "CL", host: "montana.example.com"),
+        PublicServer(name: "Reef Gamers", countryCode: "AU", host: "reef.example.com"),
+        PublicServer(name: "Kiwi Corner", countryCode: "NZ", host: "kiwi.example.com"),
+        PublicServer(name: "Table Mountain Talk", countryCode: "ZA", host: "table.example.com")
+    ]
+
+    /// Made-up numbers, after a made-up wait. Doesn't contact anything.
+    @MainActor static func mockStats(for server: KnownServer) async throws -> ServerStats {
+        try await Task.sleep(for: .milliseconds(.random(in: 300...1200)))
+        guard let index = mocks.firstIndex(where: { $0.host == server.host }), server.host != "old.example.com" else {
+            throw SessionError.Failed(reason: "No reply")
+        }
+        let isEmpty = server.host == "study.example.com"
+        return ServerStats(
+            users: isEmpty ? 0 : UInt32(3 + index * 17 % 40),
+            maxUsers: [50, 100, 200][index % 3],
+            roundTripMs: UInt64(38 + index * 11))
+    }
+}
+
+extension PublicRegionView {
+    @MainActor static func mock(_ region: PublicRegion) -> PublicRegionView {
+        PublicRegionView(
+            model: .mock(recentServers: []),
+            region: region,
+            servers: PublicServer.mocks.filter { $0.region == region },
+            statuses: ServerStatuses(fetchStats: limited(to: 4, PublicServer.mockStats)))
+    }
+}
+
+extension UserDefaults {
+    /// Kept apart from your real choice.
+    static func mock(canCheckPublicServers: Bool) -> UserDefaults {
+        let name = "publicServerMocks"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        defaults.set(canCheckPublicServers, forKey: "canCheckPublicServers")
+        return defaults
+    }
+}
