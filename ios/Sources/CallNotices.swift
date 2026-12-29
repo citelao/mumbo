@@ -2,11 +2,13 @@ import SwiftUI
 
 /// Something that stops us talking or listening, which we might not notice otherwise.
 enum CallNotice {
-    case deafenedByServer, mutedByServer
+    case onHold, deafenedByServer, mutedByServer
 
     /// The one that matters most, if any.
-    init?(me: User?) {
-        if me?.deaf == true {
+    init?(me: User?, isOnHold: Bool) {
+        if isOnHold {
+            self = .onHold
+        } else if me?.deaf == true {
             self = .deafenedByServer
         } else if me?.mute == true {
             self = .mutedByServer
@@ -17,6 +19,7 @@ enum CallNotice {
 
     var title: String {
         switch self {
+        case .onHold: "On hold"
         case .deafenedByServer: "Deafened by the server"
         case .mutedByServer: "Muted by the server"
         }
@@ -24,6 +27,7 @@ enum CallNotice {
 
     var explanation: String {
         switch self {
+        case .onHold: "You can’t hear anyone, and they can’t hear you."
         case .deafenedByServer: "You can’t hear or talk to anyone until a moderator undeafens you."
         case .mutedByServer: "Nobody can hear you until a moderator unmutes you."
         }
@@ -31,6 +35,7 @@ enum CallNotice {
 
     var icon: String {
         switch self {
+        case .onHold: "pause.circle.fill"
         case .deafenedByServer: UserRow.deafenedIcon
         case .mutedByServer: "mic.slash.fill"
         }
@@ -39,25 +44,35 @@ enum CallNotice {
 
 struct CallNoticeRow: View {
     var notice: CallNotice
+    var onResume: () -> Void
 
     var body: some View {
-        Label {
-            VStack(alignment: .leading) {
-                Text(notice.title).bold()
-                Text(notice.explanation)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        HStack {
+            Label {
+                VStack(alignment: .leading) {
+                    Text(notice.title).bold()
+                    Text(notice.explanation)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: notice.icon)
+                    .foregroundStyle(.orange)
             }
-        } icon: {
-            Image(systemName: notice.icon)
-                .foregroundStyle(.orange)
+            .accessibilityElement(children: .combine)
+
+            if notice == .onHold {
+                Spacer()
+                Button("Resume", action: onResume)
+                    .buttonStyle(.bordered)
+            }
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
 /// The mock conversation, with changes to how we appear in it.
 struct NoticeDemo: View {
+    var isOnHold = false
     var change: (inout User) -> Void = { _ in }
 
     var body: some View {
@@ -65,7 +80,7 @@ struct NoticeDemo: View {
         change(&users[0]) // us
         return ConversationView(
             serverName: "WarmItUp", users: users, channels: Channel.mocks, isMuted: users[0].selfMute,
-            isDeafened: users[0].selfDeaf, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+            isDeafened: users[0].selfDeaf, isOnHold: isOnHold, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
     }
 }
 
@@ -75,4 +90,8 @@ struct NoticeDemo: View {
 
 #Preview("Deafened by the server") {
     NoticeDemo { $0.mute = true; $0.deaf = true }
+}
+
+#Preview("On hold") {
+    NoticeDemo(isOnHold: true)
 }

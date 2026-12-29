@@ -47,6 +47,9 @@ final class ServerConnection {
     private(set) var isSelfMuted: Bool = false
     private(set) var isSelfDeafened: Bool = false
 
+    /// Whether another call has interrupted this one.
+    private(set) var isOnHold = false
+
     /// Why the connection ended, once it has.
     private(set) var endReason: String?
 
@@ -64,6 +67,7 @@ final class ServerConnection {
     private var leaving: Task<Void, Never>?
 
     private var systemCall: SystemCall?
+    private var isAudioOn = false // iOS decides; playing without it fails
 
     private init(serverName: String,
         systemCall: SystemCall?,
@@ -109,6 +113,11 @@ final class ServerConnection {
         refresh() // rather than wait for the server to confirm
     }
 
+    /// Asks iOS to come back to this call, putting any other on hold.
+    func resume() {
+        systemCall?.resume()
+    }
+
     func toggleDeafen() {
         do {
             try session?.setSelfDeaf(deafened: !isSelfDeafened)
@@ -138,7 +147,7 @@ final class ServerConnection {
     }
 
     private func startPlayer() {
-        guard let mumbleSession = self.session, leaving == nil else { return }
+        guard let mumbleSession = self.session, leaving == nil, isAudioOn else { return }
 
         voicePlayer?.stop() // we start again after a phone call, or when headphones come or go
         let player = makePlayer(
@@ -153,6 +162,7 @@ final class ServerConnection {
                 }
             })
         self.voicePlayer = player
+        mumbleSession.skipMissedAudio()
         do {
             try player.start()
         } catch {
@@ -202,6 +212,7 @@ extension ServerConnection : SystemCallDelegate {
     }
 
     func callAudioStarted(session: AVAudioSession) {
+        isAudioOn = true
         startPlayer()
 
         // The audio also starts again after a phone call, but we only joined once.
@@ -209,6 +220,16 @@ extension ServerConnection : SystemCallDelegate {
             hasPlayedOurJoin = true
             play(.join)
         }
+    }
+
+    func callAudioStopped() {
+        isAudioOn = false
+        voicePlayer?.stop()
+    }
+
+    /// iOS also turns the audio off and on again, so this only needs to remember why.
+    func callHeld(_ held: Bool) {
+        isOnHold = held
     }
 
     func callMuted(_ muted: Bool) throws {

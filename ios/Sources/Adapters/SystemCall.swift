@@ -6,6 +6,8 @@ import os
 protocol SystemCallDelegate: AnyObject {
     func callStarted() throws
     func callAudioStarted(session: AVAudioSession)
+    func callAudioStopped()
+    func callHeld(_ held: Bool)
     func callMuted(_ muted: Bool) throws
 
     /// iOS keeps the audio on until this returns.
@@ -51,6 +53,11 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
             let transaction = CXTransaction(action: action)
             try await controller.request(transaction)
             isMuted = false // calls start unmuted
+
+            // Let a phone call put us on hold, so that answering it doesn't have to end this call.
+            let update = CXCallUpdate()
+            update.supportsHolding = true
+            provider.reportCall(with: id, updated: update)
         } catch {
             self.id = nil
             throw error
@@ -70,6 +77,19 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
             } catch {
                 pendingMutesFromApp.remove(action.uuid)
                 Self.logger.error("Call mute request failed: \(error, privacy: .public)")
+            }
+        }
+    }
+
+    // Request the system to take us off hold
+    func resume() {
+        guard let id = id else { return }
+        Task {
+            let action = CXSetHeldCallAction(call: id, onHold: false)
+            do {
+                try await controller.request(CXTransaction(action: action))
+            } catch {
+                Self.logger.error("Call resume request failed: \(error, privacy: .public)")
             }
         }
     }
@@ -104,6 +124,17 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
     // Audio began
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
         delegate?.callAudioStarted(session: audioSession)
+    }
+
+    // Audio ended, or another call took it
+    func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        delegate?.callAudioStopped()
+    }
+
+    // Hold & resume
+    func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
+        delegate?.callHeld(action.isOnHold)
+        action.fulfill()
     }
 
     // End call!

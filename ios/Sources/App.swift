@@ -36,6 +36,8 @@ struct RootView: View {
                     channels: connection.channels,
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
+                    isOnHold: connection.isOnHold,
+                    onResume: connection.resume,
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
@@ -310,7 +312,9 @@ struct ConversationView: View {
 
     var isMuted: Bool
     var isDeafened: Bool
+    var isOnHold = false
 
+    var onResume: () -> Void = {}
     var onDisconnect: () -> Void
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
@@ -318,8 +322,8 @@ struct ConversationView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let notice = CallNotice(me: users.first(where: \.isMe)) {
-                    Section { CallNoticeRow(notice: notice) }
+                if let notice = CallNotice(me: users.first(where: \.isMe), isOnHold: isOnHold) {
+                    Section { CallNoticeRow(notice: notice, onResume: onResume) }
                 }
                 ForEach(channels.filter { $0.parent == nil }) { root in
                     ChannelRow(channel: root, channels: channels, users: users)
