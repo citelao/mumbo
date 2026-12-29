@@ -41,3 +41,7 @@ flatpak-repo
 *.afdesign~lock~
 # Logic Pro autosaves; their names contain ":", which Windows checkouts reject.
 **/*.logicx/**/Autosave/
+
+# OpenTofu; its state holds the server's password
+.terraform/
+*.tfstate*
