@@ -317,8 +317,13 @@ struct ConversationView: View {
 
     var body: some View {
         NavigationStack {
-            List(channels.filter { $0.parent == nil }) { root in
-                ChannelRow(channel: root, channels: channels, users: users)
+            List {
+                if let notice = CallNotice(me: users.first(where: \.isMe)) {
+                    Section { CallNoticeRow(notice: notice) }
+                }
+                ForEach(channels.filter { $0.parent == nil }) { root in
+                    ChannelRow(channel: root, channels: channels, users: users)
+                }
             }
             .navigationTitle("\(serverName)")
             .toolbar {
