@@ -3,8 +3,34 @@ name: TestFlight
 # Uploads the native iOS app to TestFlight for every commit on main whose CI run
 # succeeded.
 #
-# Off until the repository variable TESTFLIGHT_ENABLED is `true`. Set that last,
-# after the app record in App Store Connect and the secrets below exist.
+# TESTFLIGHT_ENABLED is the off switch. Uploads only happen while it's `true`:
+#   - Change it: https://github.com/citelao/mumbo/settings/variables/actions
+#     or e.g. `gh variable set TESTFLIGHT_ENABLED --body false`
+#   - That doesn't stop an upload that's already running. Cancel it here:
+#     https://github.com/citelao/mumbo/actions/workflows/testflight.yml
+#   - Testers keep the builds they have. To stop one, expire it in TestFlight:
+#     https://appstoreconnect.apple.com/apps
+#
+# First-time setup:
+# 1. Register `com.citelao.mumbo` as an explicit App ID, with no capabilities
+#    (https://developer.apple.com/account/resources/identifiers/list).
+#    - See also: https://developer.apple.com/help/account/identifiers/register-an-app-id
+# 2. Create the app in App Store Connect (https://appstoreconnect.apple.com/apps).
+#    - See also: https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app
+# 3. Add the `IOS_*` secrets; the steps are beside each one below.
+# 4. Create groups in the app's TestFlight tab.
+#    - Internal, for people on the App Store Connect team: turn on automatic distribution.
+#      See also: https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers
+#    - External, for anyone else, by email or public link: you add builds to it by
+#      hand, and Apple reviews the first build of each version.
+#      See also: https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers
+# 5. Fill in the test information, which external testers need
+#    (https://developer.apple.com/help/app-store-connect/test-a-beta-version/provide-test-information).
+# 6. Set TESTFLIGHT_ENABLED to `true`.
+# 7. Answer the encryption questions for each build in the TestFlight tab, or testers
+#    can't get it. Setting `ITSAppUsesNonExemptEncryption` in ios/project.yml skips them,
+#    but check the right answer first, as mumbo includes its own TLS and AES code.
+#    - See also: https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance
 on:
   workflow_run:
     workflows: [CI]
@@ -14,10 +40,16 @@ on:
 permissions:
   contents: read
 
-# Never stop an upload partway; the newest commit waits its turn.
+# A newer commit replaces an older build that's still running. At worst,
+# stopping partway skips a build number. Runs that won't upload get a group of
+# their own, so that a commit that failed CI can't cancel a good build.
 concurrency:
-  group: testflight
-  cancel-in-progress: false
+  group: >-
+    testflight-${{
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      'upload' || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   upload:
@@ -45,12 +77,29 @@ jobs:
 
       - name: Install the certificate and provisioning profile
         env:
-          # An `Apple Distribution` certificate, exported as a `.p12` like
-          # APPLE_CERTIFICATE in release.yml (that one can't sign iOS apps).
+          # Each of these was exported as a secret (`gh secret set ...`). The certificate
+          # and profile last a year, so renew both together.
+          #
+          # IOS_CERTIFICATE (not APPLE_CERTIFICATE from release.yml, which can't sign iOS apps):
+          # 1. In Xcode > Settings > Accounts > your team > Manage Certificates, click + and
+          #    pick `Apple Distribution`.
+          # 2. Right-click the new certificate, and export it as a `.p12` file with a password.
+          # 3. Encode the `.p12` file as a base64 string and set it as the `IOS_CERTIFICATE` secret:
+          #    e.g. `openssl base64 -A -in ~/Downloads/mumbo-ios.p12 | gh secret set IOS_CERTIFICATE --env Release`
+          # 4. Keep the `.p12` and its password somewhere safe, and delete the download.
+          # - See also: https://developer.apple.com/help/account/certificates/certificates-overview
+          #   and your certificates: https://developer.apple.com/account/resources/certificates/list
           IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          # The password you set when exporting the `.p12` file above:
+          # e.g. `gh secret set IOS_CERTIFICATE_PASSWORD --env Release`, which asks for it.
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          # An `App Store Connect` provisioning profile for com.citelao.mumbo
-          # that uses that certificate, in base64. Both last a year.
+          # IOS_PROVISIONING_PROFILE:
+          # 1. Create a profile (https://developer.apple.com/account/resources/profiles/add) of type
+          #    `App Store Connect`, for `com.citelao.mumbo` and the certificate above. Any name works.
+          # 2. Download the `.mobileprovision` file.
+          # 3. Encode it as a base64 string and set it as the `IOS_PROVISIONING_PROFILE` secret:
+          #    e.g. `openssl base64 -A -in ~/Downloads/mumbo_App_Store.mobileprovision | gh secret set IOS_PROVISIONING_PROFILE --env Release`
+          # - See also: https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile
           IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
         run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"
@@ -91,7 +140,9 @@ jobs:
 
       - name: Upload to TestFlight
         env:
-          # The key that notarizes the desktop app; see release.yml.
+          # The same key that notarizes the desktop app. release.yml has the steps to create it.
+          # - Check its role: https://appstoreconnect.apple.com/access/integrations/api
+          # - See also: https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}

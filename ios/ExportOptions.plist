@@ -18,9 +18,5 @@
 	<!-- Keep the build number that the workflow chose. -->
 	<key>manageAppVersionAndBuildNumber</key>
 	<false/>
-	<!-- For your own team only: these builds can't go to external testers or the
-	     App Store. Remove this once you want that. -->
-	<key>testFlightInternalTestingOnly</key>
-	<true/>
 </dict>
 </plist>
