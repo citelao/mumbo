@@ -1,0 +1,107 @@
+name: TestFlight
+
+# Uploads the native iOS app to TestFlight for every commit on main whose CI run
+# succeeded.
+#
+# Off until the repository variable TESTFLIGHT_ENABLED is `true`. Set that last,
+# after the app record in App Store Connect and the secrets below exist.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Never stop an upload partway; the newest commit waits its turn.
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    # `workflow_run` also fires for failed and PR-triggered runs.
+    if: >-
+      vars.TESTFLIGHT_ENABLED == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: macos-26
+    # Holds the secrets, and is limited to the `main` branch.
+    environment: Release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install xcodegen
+      - run: npm run ios:generate
+        env:
+          PLATFORM_NAME: iphoneos # just the iPhone library, not the Simulator's
+
+      - name: Install the certificate and provisioning profile
+        env:
+          # An `Apple Distribution` certificate, exported as a `.p12` like
+          # APPLE_CERTIFICATE in release.yml (that one can't sign iOS apps).
+          IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          # An `App Store Connect` provisioning profile for com.citelao.mumbo
+          # that uses that certificate, in base64. Both last a year.
+          IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password="$(openssl rand -hex 16)"
+          printf '%s' "$IOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -f pkcs12 \
+            -P "$IOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Lets codesign use the key without a password prompt.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+          profile="$RUNNER_TEMP/profile.mobileprovision"
+          printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$profile"
+          security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+          uuid="$(plutil -extract UUID raw "$RUNNER_TEMP/profile.plist")"
+          echo "PROFILE_NAME=$(plutil -extract Name raw "$RUNNER_TEMP/profile.plist")" >> "$GITHUB_ENV"
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profiles"
+          mv "$profile" "$profiles/$uuid.mobileprovision"
+
+      # The build number is CI's run number, which only goes up, and matches the
+      # `build-N` tag of the desktop release for the same commit.
+      - name: Archive
+        env:
+          BUILD_NUMBER: ${{ github.event.workflow_run.run_number }}
+        run: >
+          xcodebuild archive -project ios/Mumbo.xcodeproj -scheme Mumbo
+          -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Mumbo.xcarchive"
+          CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+          CODE_SIGN_STYLE=Manual
+          CODE_SIGN_IDENTITY="Apple Distribution"
+          PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
+      - run: python3 ios/check-archive.py "$RUNNER_TEMP/Mumbo.xcarchive"
+
+      - name: Upload to TestFlight
+        env:
+          # The key that notarizes the desktop app; see release.yml.
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$APPLE_API_KEY_P8" > "$key"
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          cp ios/ExportOptions.plist "$options"
+          /usr/libexec/PlistBuddy -c "Add :provisioningProfiles:com.citelao.mumbo string $PROFILE_NAME" "$options"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Mumbo.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$options" \
+            -allowProvisioningUpdates -authenticationKeyPath "$key" \
+            -authenticationKeyID "$APPLE_API_KEY" -authenticationKeyIssuerID "$APPLE_API_ISSUER"
