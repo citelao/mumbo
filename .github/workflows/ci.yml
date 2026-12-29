@@ -130,13 +130,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios-sim
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
       - run: brew install xcodegen
       - run: npm run ios:generate
       - run: >
           xcodebuild test -project ios/Mumbo.xcodeproj -scheme Mumbo
           -destination 'platform=iOS Simulator,name=iPhone Air'
+
+      # The tests above are a Debug build for the Simulator. This is the build
+      # TestFlight gets, minus signing, so it needs no secrets.
+      - name: Archive for iPhone, unsigned
+        run: >
+          xcodebuild archive -project ios/Mumbo.xcodeproj -scheme Mumbo
+          -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Mumbo.xcarchive"
+          CODE_SIGNING_ALLOWED=NO
+      - run: python3 ios/check-archive.py "$RUNNER_TEMP/Mumbo.xcarchive"
 
   # Builds the flatpak from source in the GNOME SDK, as the release does.
   flatpak:
