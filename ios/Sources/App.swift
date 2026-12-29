@@ -173,7 +173,7 @@ struct MainMenu: View {
         NavigationLink {
             HelpView()
         } label: {
-            Label("What is Mumble?", systemImage: "questionmark.circle")
+            Label("What is mumbo?", systemImage: "questionmark.circle")
         }
     }
 
