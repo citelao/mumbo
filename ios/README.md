@@ -37,6 +37,17 @@ npm run ios:check # from root, or:
 cargo check -p mumbo-ffi
 ```
 
+### Taking screenshots
+
+```bash
+npm run ios:screenshots # from root; saves to ios/screenshots
+npm run ios:screenshots -- --device "iPhone Air"
+```
+
+You get each one in light mode, dark mode, and light mode inside a phone frame.
+
+They show made-up people and servers, from `Screenshot.swift`.
+
 ### After changing `project.yml`
 
 ```bash
