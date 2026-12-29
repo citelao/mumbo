@@ -98,6 +98,8 @@ async function takeScreenshot(
         previous = current;
     }
     process.kill(pid, 0); // throws if the app crashed, so we don't save the Home Screen
+    // The App Store doesn't want transparency, and simctl always includes it.
+    await sharp(previous).removeAlpha().keepIccProfile().toFile(path);
     console.log(path);
 
     if (appearance === "light") {
@@ -112,6 +114,7 @@ async function takeScreenshot(
 // How far down the middle of the camera cutout is, in points, by the screen's
 // width in pixels. Simulator screenshots leave the cutout out.
 const cutoutCenters: Record<number, number> = {
+    1206: 32.5, // iPhone 17 Pro
     1260: 38, // iPhone Air
     1320: 32.5, // iPhone 17 Pro Max
 };

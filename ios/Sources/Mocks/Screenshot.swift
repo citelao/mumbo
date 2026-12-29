@@ -56,7 +56,7 @@ enum Screenshot: String, View {
     private static let usedModel = ServerModel.mock(recentServers: visited.map(\.server))
 
     private static let visited = [
-        (server: KnownServer(host: "gamenight.example.com", username: "Robin"),
+        (server: KnownServer(host: "games.example.com", username: "Robin"),
          stats: ServerStats(users: 11, maxUsers: 50, roundTripMs: 36)),
         (server: KnownServer(host: "bookclub.example.com", username: "Robin"),
          stats: ServerStats(users: 4, maxUsers: 25, roundTripMs: 48)),
