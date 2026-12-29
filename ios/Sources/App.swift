@@ -37,6 +37,7 @@ struct RootView: View {
                     messages: connection.messages,
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
+                    onSendMessage: connection.sendMessage,
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
@@ -313,6 +314,7 @@ struct ConversationView: View {
     var isMuted: Bool
     var isDeafened: Bool
 
+    var onSendMessage: (String) throws -> Void
     var onDisconnect: () -> Void
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
@@ -332,7 +334,7 @@ struct ConversationView: View {
                 ToolbarItem(placement: .primaryAction) {
                     if let currentChannel {
                         NavigationLink {
-                            ChatView(channelName: currentChannel.name, messages: messages)
+                            ChatView(channelName: currentChannel.name, messages: messages, onSend: onSendMessage)
                         } label: {
                             Label("Chat", systemImage: "bubble.left.and.bubble.right")
                         }
@@ -372,5 +374,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, messages: [], isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, messages: [], isMuted: false, isDeafened: false, onSendMessage: { _ in }, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }

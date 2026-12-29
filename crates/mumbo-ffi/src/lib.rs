@@ -3,6 +3,7 @@ mod chat;
 use std::{collections::HashMap, io::Error, sync::{Arc, Mutex}, time::Duration};
 
 use chat::{ChatLog, Message};
+use mumble_messages::{MessageLimits, prepare_text_message, typed::text_to_html};
 use mumbo_core::{mic::MicInput, mixer::Mixer};
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 use tokio::sync::{oneshot, watch};
@@ -328,6 +329,18 @@ impl Session {
     /// only ever added, so pass how many you have to get the new ones.
     pub fn messages_after(&self, count: u32) -> Vec<Message> {
         self.chat.lock().unwrap().messages_after(count as usize)
+    }
+
+    /// Sends `text` to the channel we're in. Fails if it's too long for the
+    /// server, or we've been disconnected.
+    ///
+    /// It's added to our messages once it's on its way. The server can still
+    /// refuse it, but the SDK doesn't tell us (TODO).
+    pub fn send_message(&self, text: String) -> Result<(), SessionError> {
+        let limits = MessageLimits::from_state(&self.client.state().lock().unwrap());
+        let message = prepare_text_message(&limits, &text_to_html(&text)).map_err(Error::other)?;
+        self.client.send_channel_message(message, None)?;
+        Ok(())
     }
 
     /// Whether we asked to be muted, directly or by deafening. The server may

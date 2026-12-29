@@ -120,6 +120,18 @@ final class ServerConnection {
         refresh()
     }
 
+    /// Sends to the channel we're in. The message joins `messages` once it's on its way.
+    func sendMessage(_ text: String) throws {
+        try openSession.sendMessage(text: text)
+    }
+
+    private var openSession: any SessionProtocol {
+        get throws {
+            guard let session else { throw SessionError.Failed(reason: "Not connected yet") }
+            return session
+        }
+    }
+
     /// Leaves the server right away, then plays a sound and ends the call. Wait for the result before
     /// starting another call.
     @discardableResult

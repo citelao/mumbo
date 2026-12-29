@@ -3,6 +3,10 @@ import SwiftUI
 struct ChatView: View {
     var channelName: String
     var messages: [Message]
+    var onSend: (String) throws -> Void
+
+    @State private var draft = ""
+    @State private var sendError: String?
 
     var body: some View {
         ScrollView {
@@ -15,6 +19,7 @@ struct ChatView: View {
             .padding()
         }
         .defaultScrollAnchor(.bottom)
+        .scrollDismissesKeyboard(.interactively)
         .overlay {
             if messages.isEmpty {
                 ContentUnavailableView(
@@ -22,6 +27,20 @@ struct ChatView: View {
                     description: Text("You'll see messages sent while you're connected."))
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 12) {
+            VStack(alignment: .leading) {
+                if let sendError {
+                    Label("Not sent. \(sendError)", systemImage: "exclamationmark.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal)
+                }
+                MessageComposer(placeholder: "Message \(channelName)", draft: $draft, onSend: send)
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 8)
+        }
+        .onChange(of: draft) { sendError = nil }
         .navigationTitle(channelName)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -34,6 +53,16 @@ struct ChatView: View {
         return previous.sender != message.sender
             || previous.recipients != message.recipients
             || message.time.timeIntervalSince(previous.time) > 5 * 60
+    }
+
+    /// Keeps the draft if it fails, to fix or try again.
+    private func send() {
+        do {
+            try onSend(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+            draft = ""
+        } catch {
+            sendError = error.displayMessage
+        }
     }
 }
 
@@ -117,6 +146,28 @@ struct HiddenImage: View {
     }
 }
 
+struct MessageComposer: View {
+    var placeholder: String
+    @Binding var draft: String
+    var onSend: () -> Void
+
+    var body: some View {
+        HStack(alignment: .bottom) {
+            TextField(placeholder, text: $draft, axis: .vertical)
+                .lineLimit(1...5)
+                .padding(.vertical, 11)
+                .padding(.leading)
+
+            Button("Send", systemImage: "arrow.up.circle.fill", action: onSend)
+                .labelStyle(.iconOnly)
+                .font(.title)
+                .frame(width: 44, height: 44)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
 /// Decodes one image at a time, or several large ones at once could use up our memory.
 actor ImageDecoder {
     static let shared = ImageDecoder()
@@ -139,13 +190,15 @@ actor ImageDecoder {
 #if DEBUG
 #Preview("Chat") {
     NavigationStack {
-        ChatView(channelName: "Games", messages: Message.mocks)
+        ChatView(channelName: "Games", messages: Message.mocks, onSend: { _ in })
     }
 }
 
 #Preview("Empty chat") {
     NavigationStack {
-        ChatView(channelName: "Games", messages: [])
+        ChatView(channelName: "Games", messages: [], onSend: { _ in
+            throw SessionError.Failed(reason: "This message is too long to send")
+        })
     }
 }
 #endif
