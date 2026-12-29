@@ -46,6 +46,11 @@ targets:
         UIBackgroundModes:
           - audio
           - voip
+        # We use standard encryption, but not the copy built into iOS. Apple only wants
+        # documents for that if we distribute in France, which we don't.
+        # TODO: before distributing in France, get a French encryption declaration and revisit this.
+        # https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: mumbo connects to Mumble servers on your network.
         NSMicrophoneUsageDescription: mumbo sends your voice to the people in your channel.
     settings:
