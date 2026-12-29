@@ -7,21 +7,48 @@ struct ChatView: View {
     var onSend: (String) throws -> Void
     var onSendImage: (Data) async throws -> Void
 
+    /// The position of the message at the bottom of the screen, which scrolling changes. Set it to scroll.
+    @State private var lowestMessage: Int?
     @State private var draft = ""
     @State private var isSendingImage = false
     @State private var sendError: String?
 
     var body: some View {
+        VStack(spacing: 0) {
+            messageList
+            composer
+        }
+        .onChange(of: draft) { sendError = nil }
+        .navigationTitle(channelName)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var messageList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
                 // Messages are only ever added, so their positions identify them.
                 ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
                     MessageRow(message: message, showsHeader: startsGroup(at: index))
+                        .padding(.horizontal) // not outside the stack, or scrolling to a message hides it
                 }
             }
-            .padding()
+            .scrollTargetLayout()
         }
         .defaultScrollAnchor(.bottom)
+        .scrollPosition(id: $lowestMessage, anchor: .bottom)
+        // defaultScrollAnchor goes by a guess at how tall the messages are, so it can stop short of the
+        // last one. That can still set `lowestMessage` to the last one, and then setting it again would
+        // do nothing, so clear it first.
+        .task {
+            lowestMessage = nil
+            await Task.yield()
+            lowestMessage = messages.indices.last
+        }
+        .onChange(of: messages.count) { oldCount, _ in
+            // Follow new messages, unless we've scrolled up to read old ones.
+            let wasAtBottom = lowestMessage == nil || lowestMessage == oldCount - 1
+            if wasAtBottom || messages.last?.sender?.isMe == true { lowestMessage = messages.indices.last }
+        }
         .scrollDismissesKeyboard(.interactively)
         .overlay {
             if messages.isEmpty {
@@ -30,24 +57,22 @@ struct ChatView: View {
                     description: Text("You'll see messages sent while you're connected."))
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 12) {
-            VStack(alignment: .leading) {
-                if let sendError {
-                    Label("Not sent. \(sendError)", systemImage: "exclamationmark.circle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .padding(.horizontal)
-                }
-                MessageComposer(
-                    placeholder: "Message \(channelName)", draft: $draft, isSendingImage: isSendingImage,
-                    onSend: send, onPickPhoto: { photo in Task { await send(photo) } })
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading) {
+            if let sendError {
+                Label("Not sent. \(sendError)", systemImage: "exclamationmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 12)
             }
-            .padding(.horizontal)
-            .padding(.bottom, 8)
+            MessageComposer(
+                placeholder: "Message \(channelName)", draft: $draft, isSendingImage: isSendingImage,
+                onSend: send, onPickPhoto: { photo in Task { await send(photo) } })
         }
-        .onChange(of: draft) { sendError = nil }
-        .navigationTitle(channelName)
-        .navigationBarTitleDisplayMode(.inline)
+        .padding(.horizontal)
+        .padding(.vertical, 8)
     }
 
     /// Messages sent close together by one person share a single header.
@@ -131,29 +156,42 @@ struct MessageImage: View {
     var data: Data
     var size: CGSize
     @State private var loading = Loading.loading
+    @State private var isNearScreen = false
 
     var body: some View {
-        switch loading {
-        case .loading:
-            sized(Rectangle().fill(.quaternary), to: size)
-                .accessibilityLabel("Loading image")
-                .task {
-                    loading = await ImageDecoder.shared.decode(data).map(Loading.loaded) ?? .failed
-                }
-        case .loaded(let image):
-            // Photos can be stored sideways, so go by the decoded size.
-            sized(Image(uiImage: image).resizable(), to: image.size)
-                .accessibilityLabel("Image")
-        case .failed:
+        if case .failed = loading {
             HiddenImage()
+        } else {
+            Rectangle()
+                .fill(.quaternary)
+                .overlay {
+                    if case .loaded(let image) = loading {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    }
+                }
+                .aspectRatio(size, contentMode: .fit)
+                .frame(maxWidth: size.width, maxHeight: min(size.height, 360), alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement()
+                .accessibilityLabel("Image")
+                .accessibilityAddTraits(.isImage)
+                .onGeometryChange(for: Bool.self) { geometry in
+                    let screen = geometry.bounds(of: .scrollView) ?? .infinite
+                    return screen.insetBy(dx: 0, dy: -screen.height).intersects(CGRect(origin: .zero, size: geometry.size))
+                } action: {
+                    isNearScreen = $0
+                }
+                // Decoded images are big, so only keep the ones we need.
+                .task(id: isNearScreen) {
+                    guard isNearScreen else {
+                        loading = .loading
+                        return
+                    }
+                    let image = await ImageDecoder.shared.decode(data)
+                    guard !Task.isCancelled else { return } // scrolled away in the meantime
+                    loading = image.map(Loading.loaded) ?? .failed
+                }
         }
-    }
-
-    private func sized(_ content: some View, to size: CGSize) -> some View {
-        content
-            .aspectRatio(size, contentMode: .fit)
-            .frame(maxWidth: size.width, maxHeight: min(size.height, 360), alignment: .leading)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 
