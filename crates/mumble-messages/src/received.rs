@@ -351,6 +351,7 @@ mod tests {
             ("a & b &madeup; &#xFFFFFFFF;", "a & b &madeup; \u{fffd}"),
             ("a<b", "a"),
             ("a<style>b", "a"),
+            ("a<style>/* <!-- */</style>b", "ab"),
             ("a\0b", "ab"),
         ] {
             assert_eq!(parse_message(html), [text(shown)], "{html}");
