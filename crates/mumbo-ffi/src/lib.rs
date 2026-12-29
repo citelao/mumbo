@@ -1,5 +1,9 @@
+mod chat;
+
 use std::{collections::HashMap, io::Error, sync::{Arc, Mutex}, time::Duration};
 
+use chat::{ChatLog, Message};
+use mumble_messages::{MessageLimits, prepare_text_message, typed::text_to_html};
 use mumbo_core::{mic::MicInput, mixer::Mixer};
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 use tokio::sync::{oneshot, watch};
@@ -201,11 +205,15 @@ pub trait SessionListener: Send + Sync {
     /// Someone else left the server. `changed` is called too.
     fn user_left(&self);
 
+    /// There are new chat messages; read them. `changed` isn't called for
+    /// these, as it's called too often to copy messages each time.
+    fn messages_received(&self);
+
     /// Session ended; reason may be provided.
     fn ended(&self, reason: Option<String>);
 }
 
-/// Tells `listener` about anything but a disconnection.
+/// Tells `listener` about anything but chat messages and a disconnection.
 fn report(event: &MumbleEvent, listener: &dyn SessionListener) {
     match event {
         MumbleEvent::UserJoined { .. } => listener.user_joined(),
@@ -221,6 +229,7 @@ pub struct Session {
     client: MumbleClient,
     mixer: Mutex<Mixer>,
     mic: Mutex<MicInput>,
+    chat: Arc<Mutex<ChatLog>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -250,12 +259,24 @@ impl Session {
         ));
         // tokio::spawn(async move { while audio.recv().await.is_some() {} });
 
+        let state = client.state();
+        let chat = Arc::new(Mutex::new(ChatLog::new(&state.lock().unwrap())));
+        let log = chat.clone();
         tokio::spawn(async move {
             let mut reason = None;
             while let Some(event) = events.recv().await {
                 match event {
+                    MumbleEvent::ChatMessage => {
+                        log.lock().unwrap().update(&state.lock().unwrap());
+                        listener.messages_received();
+                    }
                     MumbleEvent::Disconnected { reason: why } => reason = why,
-                    event => report(&event, listener.as_ref()),
+                    event => {
+                        if let MumbleEvent::UserJoined { user } = &event {
+                            log.lock().unwrap().remember(user);
+                        }
+                        report(&event, listener.as_ref());
+                    }
                 }
             }
             listener.ended(reason);
@@ -265,6 +286,7 @@ impl Session {
             client,
             mixer,
             mic: Mutex::new(MicInput::new()?),
+            chat,
         })
     }
 
@@ -301,6 +323,42 @@ impl Session {
         let state = self.client.state();
         let channels = state.lock().unwrap().channels();
         channels.into_iter().map(Channel::from).collect()
+    }
+
+    /// Every chat message after the first `count`, oldest first. Messages are
+    /// only ever added, so pass how many you have to get the new ones.
+    pub fn messages_after(&self, count: u32) -> Vec<Message> {
+        self.chat.lock().unwrap().messages_after(count as usize)
+    }
+
+    /// Sends `text` to the channel we're in. Fails if it's too long for the
+    /// server, or we've been disconnected.
+    ///
+    /// It's added to our messages once it's on its way. The server can still
+    /// refuse it, but the SDK doesn't tell us (TODO).
+    pub fn send_message(&self, text: String) -> Result<(), SessionError> {
+        let limits = MessageLimits::from_state(&self.client.state().lock().unwrap());
+        let message = prepare_text_message(&limits, &text_to_html(&text)).map_err(Error::other)?;
+        self.client.send_channel_message(message, None)?;
+        Ok(())
+    }
+
+    /// Shrinks a picture (PNG, JPEG, GIF or WebP) to fit the server's limit,
+    /// then sends it to the channel we were in when you called this. Fails like
+    /// `send_message`, or if the picture can't be read or made small enough.
+    pub async fn send_image(&self, data: Vec<u8>) -> Result<(), SessionError> {
+        let (limits, channel) = {
+            let state = self.client.state();
+            let state = state.lock().unwrap();
+            let me = state.current_user().ok_or(MumbleConnectionError::Disconnected)?;
+            (MessageLimits::from_state(&state), me.channel_id)
+        };
+        // Shrinking can take seconds, so it gets a thread of its own.
+        let message = tokio::task::spawn_blocking(move || chat::prepare_photo(limits, &data))
+            .await
+            .map_err(Error::other)??;
+        self.client.send_channel_message(message, Some(channel))?;
+        Ok(())
     }
 
     /// Whether we asked to be muted, directly or by deafening. The server may
@@ -390,6 +448,7 @@ mod tests {
         fn changed(&self) {}
         fn user_joined(&self) {}
         fn user_left(&self) {}
+        fn messages_received(&self) {}
         fn ended(&self, _reason: Option<String>) {}
     }
 
@@ -404,6 +463,9 @@ mod tests {
         }
         fn user_left(&self) {
             self.0.lock().unwrap().push("left");
+        }
+        fn messages_received(&self) {
+            self.0.lock().unwrap().push("messages");
         }
         fn ended(&self, _reason: Option<String>) {}
     }
@@ -503,6 +565,103 @@ mod tests {
         talker.set_self_mute(false).unwrap();
         let loudest = loudest_heard(&talker, &listener).await;
         assert!(loudest > 2000, "peaked at {loudest}");
+    }
+
+    /// Two people on the same server, by role.
+    async fn connect_to_chat(role: &str) -> (Session, String) {
+        let name = format!("mumbo-ffi-chat-{role}-{}", std::process::id());
+        let port = std::env::var("MUMBLE_PORT").map_or(64738, |port| port.parse().unwrap());
+        let session = Session::connect(
+            "127.0.0.1".to_string(),
+            Some(port),
+            Some("test".to_string()),
+            name.clone(),
+            Arc::new(IgnoreEvents),
+        )
+        .await
+        .expect("connecting");
+        (session, name)
+    }
+
+    /// Waits for a message from `sender`, after the first `count`.
+    async fn next_message(session: &Session, count: usize, sender: &str) -> Message {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let from_sender = |m: &Message| m.sender.as_ref().is_some_and(|s| s.name.as_deref() == Some(sender));
+                if let Some(message) = session.messages_after(count as u32).into_iter().find(from_sender) {
+                    return message;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a message should arrive")
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738, or MUMBLE_PORT"]
+    async fn others_get_our_messages_and_images() {
+        let (us, our_name) = connect_to_chat("us").await;
+        let (them, their_name) = connect_to_chat("them").await;
+
+        let typed = "1 < 2 && \"3\" 👋\n\nhttps://example.com/?a=1&b=2";
+        us.send_message(typed.to_string()).unwrap();
+        for (session, is_me) in [(&them, false), (&us, true)] {
+            let message = next_message(session, 0, &our_name).await;
+            assert_eq!(message.sender.unwrap().is_me, is_me);
+            assert_eq!(message.recipients, []);
+            let link = "https://example.com/?a=1&b=2".to_string();
+            assert_eq!(
+                message.pieces,
+                [
+                    chat::MessagePiece::Text { text: "1 < 2 && \"3\" 👋\n\n".to_string(), link: None },
+                    chat::MessagePiece::Text { text: link.clone(), link: Some(link) },
+                ]
+            );
+        }
+
+        // Noise, so it has to shrink to fit.
+        let mut seed = 1u32;
+        let noise = image::RgbImage::from_fn(1200, 900, |_, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgb([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8])
+        });
+        let mut png = Vec::new();
+        noise.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let count = them.messages_after(0).len();
+        us.send_image(png.clone()).await.unwrap();
+        let message = next_message(&them, count, &our_name).await;
+        let [chat::MessagePiece::Image { data, .. }] = &message.pieces[..] else {
+            panic!("should be one image: {:?}", message.pieces.len());
+        };
+        assert!(data.len() < 131072 && data.len() < png.len(), "{} bytes", data.len());
+
+        // Their name should outlive them, and we should see who it was to.
+        let our_session = us.users().iter().find(|user| user.is_me).unwrap().session;
+        them.client.send_user_message("psst".to_string(), vec![our_session]).unwrap();
+        next_message(&us, 0, &their_name).await;
+        them.disconnect();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while us.users().iter().any(|user| user.name == their_name) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("they should leave");
+        let message = next_message(&us, 0, &their_name).await;
+        assert!(matches!(&message.recipients[..], [to] if to.is_me), "{:?}", message.recipients);
+
+        let error = us.send_message("a".repeat(5001)).unwrap_err();
+        assert_eq!(error.to_string(), "This message is too long to send");
+
+        us.disconnect();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while us.send_message("anyone?".to_string()).is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("sending should fail once disconnected");
     }
 
     #[test]

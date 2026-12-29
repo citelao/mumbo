@@ -42,6 +42,13 @@ final class ServerConnection {
     let serverName: String
     private(set) var users: [User] = []
     private(set) var channels: [Channel] = []
+    private(set) var messages: [Message] = []
+    private var readMessageCount = 0
+
+    /// Only counts what other people said, or the welcome message would always be unread.
+    var hasUnreadMessages: Bool {
+        messages.dropFirst(readMessageCount).contains { $0.sender?.isMe == false }
+    }
 
     /// What we asked for; the server may not have confirmed it yet.
     private(set) var isSelfMuted: Bool = false
@@ -86,6 +93,7 @@ final class ServerConnection {
             // We joined muted (before testing mic), but if we have mic access, unmute.
             if canSpeak { try session.setSelfMute(mute: false) }
             connection.refresh()
+            connection.readNewMessages() // the server may have a welcome message
 
             // This will start a call, and our delegate will handle creating the audio player.
             systemCall.delegate = connection
@@ -116,6 +124,27 @@ final class ServerConnection {
             Self.logger.error("Couldn't change deafen: \(error, privacy: .public)")
         }
         refresh()
+    }
+
+    /// Sends to the channel we're in. The message joins `messages` once it's on its way.
+    func sendMessage(_ text: String) throws {
+        try openSession.sendMessage(text: text)
+    }
+
+    /// Can take a few seconds, to shrink it.
+    func sendImage(_ data: Data) async throws {
+        try await openSession.sendImage(data: data)
+    }
+
+    func markMessagesRead() {
+        readMessageCount = messages.count
+    }
+
+    private var openSession: any SessionProtocol {
+        get throws {
+            guard let session else { throw SessionError.Failed(reason: "Not connected yet") }
+            return session
+        }
     }
 
     /// Leaves the server right away, then plays a sound and ends the call. Wait for the result before
@@ -181,6 +210,11 @@ final class ServerConnection {
         }
         self.users = users
         channels = session.channels().sorted { $0.channelId < $1.channelId }
+    }
+
+    fileprivate func readNewMessages() {
+        guard let session else { return }
+        messages += session.messagesAfter(count: UInt32(messages.count))
     }
 
     fileprivate func ended(reason: String?) {
@@ -274,6 +308,10 @@ private final class Listener: SessionListener {
 
     func userLeft() {
         Task { @MainActor [connection] in connection?.play(.leave) }
+    }
+
+    func messagesReceived() {
+        Task { @MainActor [connection] in connection?.readNewMessages() }
     }
 
     func ended(reason: String?) {

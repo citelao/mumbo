@@ -2984,6 +2984,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "data-url",
+ "html5ever",
  "image",
  "log",
  "mumbo-sdk",
@@ -3039,6 +3040,9 @@ dependencies = [
 name = "mumbo-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "image",
+ "mumble-messages",
  "mumbo-core",
  "mumbo-sdk",
  "thiserror 2.0.21",

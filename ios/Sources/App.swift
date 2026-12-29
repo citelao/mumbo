@@ -34,8 +34,13 @@ struct RootView: View {
                     serverName: connection.serverName,
                     users: connection.users,
                     channels: connection.channels,
+                    messages: connection.messages,
+                    hasUnreadMessages: connection.hasUnreadMessages,
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
+                    onSendMessage: connection.sendMessage,
+                    onSendImage: connection.sendImage,
+                    onReadMessages: connection.markMessagesRead,
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
@@ -307,13 +312,23 @@ struct ConversationView: View {
     var serverName: String
     var users: [User]
     var channels: [Channel]
+    var messages: [Message]
+    var hasUnreadMessages: Bool
 
     var isMuted: Bool
     var isDeafened: Bool
 
+    var onSendMessage: (String) throws -> Void
+    var onSendImage: (Data) async throws -> Void
+    var onReadMessages: () -> Void
     var onDisconnect: () -> Void
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
+
+    private var currentChannel: Channel? {
+        let id = users.first(where: \.isMe)?.channelId
+        return channels.first { $0.channelId == id }
+    }
 
     var body: some View {
         NavigationStack {
@@ -322,6 +337,26 @@ struct ConversationView: View {
             }
             .navigationTitle("\(serverName)")
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    if let currentChannel {
+                        NavigationLink {
+                            ChatView(
+                                channelName: currentChannel.name, messages: messages,
+                                onSend: onSendMessage, onSendImage: onSendImage, onRead: onReadMessages)
+                        } label: {
+                            // Not a Label, as toolbars only draw its icon, without the overlay.
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .overlay(alignment: .topTrailing) {
+                                    if hasUnreadMessages {
+                                        Circle().fill(.red).frame(width: 9, height: 9).offset(x: 3, y: -3)
+                                    }
+                                }
+                        }
+                        .accessibilityLabel("Chat")
+                        .accessibilityValue(hasUnreadMessages ? "Unread messages" : "")
+                    }
+                }
+
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button(isMuted ? "Unmute" : "Mute", systemImage: isMuted ? "mic.slash.fill" : "mic.fill") {
                         onToggleMute()
@@ -355,5 +390,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, messages: [], hasUnreadMessages: true, isMuted: false, isDeafened: false, onSendMessage: { _ in }, onSendImage: { _ in }, onReadMessages: {}, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }
