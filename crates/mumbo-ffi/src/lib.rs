@@ -6,11 +6,6 @@ use tokio::sync::{oneshot, watch};
 
 uniffi::setup_scaffolding!();
 
-#[uniffi::export]
-fn hello(name: String) -> String {
-    format!("Hello, {name}, from Rust")
-}
-
 // TODO: merge with actual types from SDK.
 #[derive(uniffi::Record)]
 pub struct User {

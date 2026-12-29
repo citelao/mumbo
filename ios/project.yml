@@ -19,6 +19,7 @@ targets:
       - Generated
       # shared with the Tauri app
       - ../assets/macos_icon.icon
+      - ../assets/rounded_icon.png
       - ../assets/sound_join.mp3
       - ../assets/sound_leave.mp3
     preBuildScripts:
