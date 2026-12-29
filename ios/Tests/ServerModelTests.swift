@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Mumbo
 
@@ -475,6 +476,11 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     func sendMessage(text: String) throws {
         if let sendError { throw sendError }
         sent.append(text)
+    }
+    private(set) var sentImages: [Data] = []
+    func sendImage(data: Data) async throws {
+        if let sendError { throw sendError }
+        sentImages.append(data)
     }
     func disconnect() { isDisconnected = true }
     func nextAudio() throws -> [Int16]? { try voices.nextAudio() }

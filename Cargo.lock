@@ -3040,6 +3040,8 @@ dependencies = [
 name = "mumbo-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "image",
  "mumble-messages",
  "mumbo-core",
  "mumbo-sdk",

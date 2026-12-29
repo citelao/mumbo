@@ -125,6 +125,11 @@ final class ServerConnection {
         try openSession.sendMessage(text: text)
     }
 
+    /// Can take a few seconds, to shrink it.
+    func sendImage(_ data: Data) async throws {
+        try await openSession.sendImage(data: data)
+    }
+
     private var openSession: any SessionProtocol {
         get throws {
             guard let session else { throw SessionError.Failed(reason: "Not connected yet") }
