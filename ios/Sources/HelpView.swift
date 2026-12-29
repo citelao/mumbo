@@ -4,50 +4,44 @@ import SwiftUI
 struct HelpView: View {
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("**mumbo** is an open-source voice chat app that works with any **Mumble** server.")
-                    .font(.title3)
-                
-                Text("Anyone can host their own Mumble **server**, and there are hundreds of public servers you are welcome to join!")
-                    .font(.title3)
-                
+            VStack(alignment: .leading, spacing: 32) {
+                Image(uiImage: MainMenu.icon)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 80)
+                    .frame(maxWidth: .infinity) // centers it
+                    .accessibilityHidden(true) // the title already says mumbo
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("**mumbo** is an open-source voice chat app that works with any **Mumble** server.")
+                    Text("Anyone can host their own Mumble **server**, and there are hundreds of public servers you are welcome to join!")
+                }
+                .font(.title3)
+
                 HelpSection(title: "What is Mumble?", icon: "headphones") {
-                    Text("""
-                        **Mumble** is a voice chat app. It's been around for a while: since 2005! There are official apps, and, since the way it works is open, there are also unofficial apps, like **mumbo**.
-                        
-                        Learn more about Mumble:
-                        """)
+                    Text("**Mumble** is voice chat that anyone can host. It's been around for a while: since 2005! There are official apps, and, since the way it works is open, there are also unofficial apps, like **mumbo**.")
+                    Text("Learn more about Mumble:")
                     Link("mumble.info", destination: URL(string: "https://www.mumble.info")!)
                 }
 
                 HelpSection(title: "Do I need an account?", icon: "person.crop.circle") {
-                    Text("""
-                         Nope! If you have a public server's **URL**, you can join it with any **username** you like.
-                         
-                         Some private *servers* may have their own **password**. And, once you connect to a server, you can often *register* to prevent others from taking your username.
-                         """)
+                    Text("Nope! If you have a public server's **URL**, you can join it with any **username** you like.")
+                    Text("Some *private* servers may have their own **password**.")
                 }
-                
+
                 HelpSection(title: "How do I find a server?", icon: "questionmark.circle") {
-                    Text("""
-                        There are hundreds of public servers. Many are affiliated with particular video games or hobbies. 
-                        
-                        You can also host your own! Find public servers online:
-                        """)
+                    Text("There are hundreds of public servers. Many are affiliated with particular video games or hobbies.")
+                    Text("You can browse some here:")
                     Link("mumist.eu", destination: URL(string: "https://mumist.eu")!)
+                    Text("You can also host your own!")
                 }
 
                 HelpSection(title: "Security & privacy", icon: "lock") {
-                    Text("""
-                         Mumble connections are **always encrypted.** Only people connected to your server can hear what you say.
-                         
-                         Of course, public servers are public: anyone who joins them (and the people who run them) will be able to hear what you say.
-                         
-                         **mumbo** does not collect any data about you whatsoever. Your conversations are entirely up to you. Everything is private and stays on your device.
-                         """)
+                    Text("Mumble connections are **always encrypted** between you and the server. Only people connected to your server can hear what you say.")
+                    Text("Of course, public servers are public: anyone who joins them (and the people who run them) will be able to hear what you say. Whoever runs a server can see your username and IP address, and can listen in or record.")
+                    Text("This app, **mumbo** does not collect any data about you whatsoever. Your data (for example, saved servers and passwords) stays on your device.")
                 }
-                
-                // gh link
+
                 HelpSection(title: "Learn more", icon: "book") {
                     Link("mumbo homepage", destination: URL(string: "https://github.com/citelao/mumbo")!)
                     Link("mumble.info", destination: URL(string: "https://www.mumble.info")!)
@@ -67,7 +61,7 @@ private struct HelpSection<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             Label(title, systemImage: icon)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
