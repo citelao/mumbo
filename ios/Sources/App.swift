@@ -27,6 +27,8 @@ extension KnownServer {
 struct RootView: View {
     @Bindable var model: ServerModel
 
+    @State private var publicServerList = PublicServerList()
+
     var body: some View {
         Group {
             if let connection = model.connection, connection.endReason == nil {
@@ -40,7 +42,7 @@ struct RootView: View {
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
             } else {
-                MainMenu(model: model)
+                MainMenu(model: model, publicServers: publicServerList)
             }
         }
         .alert("Disconnected", isPresented: $model.wasDropped, presenting: model.connection?.endReason) { _ in
@@ -57,6 +59,8 @@ struct MainMenu: View {
 
     var model: ServerModel
     @State var statuses = ServerStatuses()
+    /// `nil` hides them.
+    var publicServers: PublicServerList?
     /// One that didn't work, to fix in the form.
     @State private var loginToFix: ServerLogin?
     @Environment(\.scenePhase) private var scenePhase
@@ -78,13 +82,13 @@ struct MainMenu: View {
 
     /// Before you've joined any servers.
     private var welcome: some View {
-        VStack {
+        VStack(spacing: 20) {
             iconAndName(iconSize: 112)
             joinLink("Join server")
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+            publicServersLink
             helpLink
-                .padding(.top)
         }
     }
 
@@ -104,6 +108,7 @@ struct MainMenu: View {
             }
             Section {
                 joinLink("Join new server")
+                publicServersLink
             }
             Section {
                 helpLink
@@ -167,6 +172,17 @@ struct MainMenu: View {
             Label(title, systemImage: "plus")
         }
         .disabled(model.state.connectingTo != nil)
+    }
+
+    @ViewBuilder private var publicServersLink: some View {
+        if let publicServers {
+            NavigationLink {
+                PublicServersView(model: model, list: publicServers)
+            } label: {
+                Label("Browse public servers", systemImage: "globe")
+            }
+            .disabled(model.state.connectingTo != nil)
+        }
     }
 
     private var helpLink: some View {
