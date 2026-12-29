@@ -104,12 +104,13 @@ extension PublicServer {
 }
 
 extension PublicRegionView {
-    @MainActor static func mock(_ region: PublicRegion) -> PublicRegionView {
+    @MainActor static func mock(_ region: PublicRegion, sort: PublicSort = .name) -> PublicRegionView {
         PublicRegionView(
             model: .mock(recentServers: []),
             region: region,
             servers: PublicServer.mocks.filter { $0.region == region },
-            statuses: .publicMock)
+            statuses: .publicMock,
+            sort: sort)
     }
 }
 
