@@ -6,7 +6,11 @@ struct MumboApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: model)
+            if let screenshot = Screenshot.requested {
+                screenshot
+            } else {
+                RootView(model: model)
+            }
         }
     }
 }
