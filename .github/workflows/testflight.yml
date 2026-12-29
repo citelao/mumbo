@@ -2,35 +2,6 @@ name: TestFlight
 
 # Uploads the native iOS app to TestFlight for every commit on main whose CI run
 # succeeded.
-#
-# TESTFLIGHT_ENABLED is the off switch. Uploads only happen while it's `true`:
-#   - Change it: https://github.com/citelao/mumbo/settings/variables/actions
-#     or e.g. `gh variable set TESTFLIGHT_ENABLED --body false`
-#   - That doesn't stop an upload that's already running. Cancel it here:
-#     https://github.com/citelao/mumbo/actions/workflows/testflight.yml
-#   - Testers keep the builds they have. To stop one, expire it in TestFlight:
-#     https://appstoreconnect.apple.com/apps
-#
-# First-time setup:
-# 1. Register `com.citelao.mumbo` as an explicit App ID, with no capabilities
-#    (https://developer.apple.com/account/resources/identifiers/list).
-#    - See also: https://developer.apple.com/help/account/identifiers/register-an-app-id
-# 2. Create the app in App Store Connect (https://appstoreconnect.apple.com/apps).
-#    - See also: https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app
-# 3. Add the `IOS_*` secrets; the steps are beside each one below.
-# 4. Create groups in the app's TestFlight tab.
-#    - Internal, for people on the App Store Connect team: turn on automatic distribution.
-#      See also: https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers
-#    - External, for anyone else, by email or public link: you add builds to it by
-#      hand, and Apple reviews the first build of each version.
-#      See also: https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers
-# 5. Fill in the test information, which external testers need
-#    (https://developer.apple.com/help/app-store-connect/test-a-beta-version/provide-test-information).
-# 6. Set TESTFLIGHT_ENABLED to `true`.
-# 7. Answer the encryption questions for each build in the TestFlight tab, or testers
-#    can't get it. Setting `ITSAppUsesNonExemptEncryption` in ios/project.yml skips them,
-#    but check the right answer first, as mumbo includes its own TLS and AES code.
-#    - See also: https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance
 on:
   workflow_run:
     workflows: [CI]
@@ -53,6 +24,12 @@ concurrency:
 
 jobs:
   upload:
+    # TESTFLIGHT_ENABLED, the off switch: uploads only happen while it's `true`.
+    # - Change it: https://github.com/citelao/mumbo/settings/variables/actions
+    #   or e.g. `gh variable set TESTFLIGHT_ENABLED --body false`
+    # - That doesn't stop an upload that's already running. Cancel it here:
+    #   https://github.com/citelao/mumbo/actions/workflows/testflight.yml
+    #
     # `workflow_run` also fires for failed and PR-triggered runs.
     if: >-
       vars.TESTFLIGHT_ENABLED == 'true' &&
@@ -94,10 +71,12 @@ jobs:
           # e.g. `gh secret set IOS_CERTIFICATE_PASSWORD --env Release`, which asks for it.
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           # IOS_PROVISIONING_PROFILE:
-          # 1. Create a profile (https://developer.apple.com/account/resources/profiles/add) of type
-          #    `App Store Connect`, for `com.citelao.mumbo` and the certificate above. Any name works.
-          # 2. Download the `.mobileprovision` file.
-          # 3. Encode it as a base64 string and set it as the `IOS_PROVISIONING_PROFILE` secret:
+          # 1. Register `com.citelao.mumbo` as an explicit App ID, with no capabilities
+          #    (https://developer.apple.com/account/resources/identifiers/list).
+          # 2. Create a profile (https://developer.apple.com/account/resources/profiles/add) of type
+          #    `App Store Connect`, for that App ID and the certificate above. Any name works.
+          # 3. Download the `.mobileprovision` file.
+          # 4. Encode it as a base64 string and set it as the `IOS_PROVISIONING_PROFILE` secret:
           #    e.g. `openssl base64 -A -in ~/Downloads/mumbo_App_Store.mobileprovision | gh secret set IOS_PROVISIONING_PROFILE --env Release`
           # - See also: https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile
           IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
