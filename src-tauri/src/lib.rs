@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::io::Error;
 use std::sync::Arc;
 
-use mumbo_sdk::state::MumbleEvent;
+use mumbo_core::mixer::Mixer;
 use mumbo_sdk as proto;
 use mumbo_sdk::client::{Connection, ConnectionOptions, SelfDeafStatus, SelfMuteStatus};
+use mumbo_sdk::state::MumbleEvent;
 use serde::Deserialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Listener, Manager};
@@ -13,6 +14,8 @@ use tauri_plugin_store::StoreExt;
 use tokio::sync::{broadcast, watch};
 
 pub mod audio;
+#[cfg(test)]
+mod test_util;
 mod universal_mute;
 
 use universal_mute::UniversalMuter;
@@ -28,7 +31,7 @@ struct MumbleConnection {
     ///
     /// TODO: store these one time in the Mixer?
     /// TODO: key by an immutable user ID, for durable adjustments between connections.
-    volume_adjustments: watch::Sender<HashMap<u32, f32>>
+    volume_adjustments: watch::Sender<HashMap<u32, f32>>,
 }
 
 /// Global, the next connection ID to assign to a new `MumbleConnection`, to tell them apart.
@@ -68,7 +71,12 @@ async fn follow_until_disconnected(
     client: &proto::client::MumbleClient,
     mut on_event: impl FnMut(MumbleEvent),
 ) -> DisconnectReason {
-    let my_session = client.state().lock().unwrap().current_user().map(|user| user.session);
+    let my_session = client
+        .state()
+        .lock()
+        .unwrap()
+        .current_user()
+        .map(|user| user.session);
     let mut sdk_reason = None;
     // `recv` only returns `None` once the driver has exited, so the
     // connection is over, however it ended.
@@ -125,7 +133,10 @@ fn removal_of(
 
 /// Why the connection ended: the server's notice that it removed us if one
 /// came, otherwise how the SDK says the connection ended.
-fn disconnect_reason(removal: Option<DisconnectReason>, sdk_reason: Option<String>) -> DisconnectReason {
+fn disconnect_reason(
+    removal: Option<DisconnectReason>,
+    sdk_reason: Option<String>,
+) -> DisconnectReason {
     match (removal, sdk_reason) {
         (Some(removal), _) => removal,
         (None, None) => DisconnectReason::ServerClosed,
@@ -228,10 +239,14 @@ fn get_users(state: tauri::State<'_, AppState>) -> Vec<UiUser> {
             let binding = conn.client.state();
             let state = binding.lock().unwrap();
             let volume_adjustments = conn.volume_adjustments.borrow();
-            state.users().iter().map(|user| UiUser {
-                user: user.clone(),
-                volume_adjustment_db: volume_adjustments.get(&user.session).copied(),
-            }).collect::<Vec<_>>()
+            state
+                .users()
+                .iter()
+                .map(|user| UiUser {
+                    user: user.clone(),
+                    volume_adjustment_db: volume_adjustments.get(&user.session).copied(),
+                })
+                .collect::<Vec<_>>()
         })
         .unwrap_or_default()
 }
@@ -263,7 +278,8 @@ fn send_channel_message(state: tauri::State<'_, AppState>, message: String) -> R
     let client = state.connection.lock().unwrap();
     let client = &client.as_ref().ok_or("No active connection")?.client;
     let limits = mumble_messages::MessageLimits::from_state(&client.state().lock().unwrap());
-    let message = mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
+    let message =
+        mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
     client
         .send_channel_message(message, None)
         .map_err(|e| e.to_string())
@@ -277,7 +293,10 @@ fn send_channel_message(state: tauri::State<'_, AppState>, message: String) -> R
 /// visibly freeze the UI if done on the main thread, where Tauri runs non-async
 /// commands.
 #[tauri::command]
-async fn send_channel_image(state: tauri::State<'_, AppState>, image: String) -> Result<(), String> {
+async fn send_channel_image(
+    state: tauri::State<'_, AppState>,
+    image: String,
+) -> Result<(), String> {
     let limits = {
         let client = state.connection.lock().unwrap();
         let client = &client.as_ref().ok_or("No active connection")?.client;
@@ -296,32 +315,61 @@ async fn send_channel_image(state: tauri::State<'_, AppState>, image: String) ->
 }
 
 #[tauri::command]
-fn send_user_message(state: tauri::State<'_, AppState>, message: String, session: Vec<u32>) -> Result<(), String> {
+fn send_user_message(
+    state: tauri::State<'_, AppState>,
+    message: String,
+    session: Vec<u32>,
+) -> Result<(), String> {
     let client = state.connection.lock().unwrap();
     let client = &client.as_ref().ok_or("No active connection")?.client;
     let limits = mumble_messages::MessageLimits::from_state(&client.state().lock().unwrap());
-    let message = mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
+    let message =
+        mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
     client
         .send_user_message(message, session)
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
-    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_mute(muted).map_err(|e| e.to_string())?;
-        state.sounds.play(
-            &state.audio_module,
-            if muted {
-                NotificationSound::Muted
-            } else {
-                NotificationSound::Unmuted
-            },
-            audio::PlayBehavior::Overlap,
-        );
+/// Request a mute status change. This instantly sets the local mute state (e.g.
+/// stops sending audio), while requesting the server update its state too.
+///
+/// If unmuting while deafened, this will undeafen as well.
+/// Ignores requests to set the mute status to its current value.
+fn request_self_mute<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    client: &proto::client::MumbleClient,
+    muted: bool,
+) -> Result<(), proto::client::MumbleConnectionError> {
+    if client.is_self_muted() == muted {
+        return Ok(());
+    }
 
-        // Manually emit a session-changed event to notify listeners of the mute status change.
-        let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+    client.set_self_mute(muted)?;
+
+    let state = app.state::<AppState>();
+    state.sounds.play(
+        &state.audio_module,
+        if muted {
+            NotificationSound::Muted
+        } else {
+            NotificationSound::Unmuted
+        },
+        audio::PlayBehavior::Overlap,
+    );
+    // Manually emit a session-changed event to notify listeners of the mute status change.
+    let _ = app.emit("session-changed", MumbleEvent::UsersChanged);
+
+    Ok(())
+}
+
+#[tauri::command]
+fn set_self_mute(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    muted: bool,
+) -> Result<(), String> {
+    if let Some(connection) = state.connection.lock().unwrap().as_ref() {
+        request_self_mute(&app, &connection.client, muted).map_err(|e| e.to_string())?;
         Ok(())
     } else {
         Err("No active connection".into())
@@ -352,9 +400,16 @@ fn get_self_state(state: tauri::State<'_, AppState>) -> Result<SelfState, String
 }
 
 #[tauri::command]
-fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
+fn set_self_deaf(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    deafened: bool,
+) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())?;
+        connection
+            .client
+            .set_self_deaf(deafened)
+            .map_err(|e| e.to_string())?;
         state.sounds.play(
             &state.audio_module,
             if deafened {
@@ -376,16 +431,28 @@ fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bo
 #[tauri::command]
 fn set_channel(state: tauri::State<'_, AppState>, channel_id: u32) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_channel(channel_id).map_err(|e| e.to_string())
+        connection
+            .client
+            .set_channel(channel_id)
+            .map_err(|e| e.to_string())
     } else {
         Err("No active connection".into())
     }
 }
 
 #[tauri::command]
-fn set_volume_adjustment(app: AppHandle, state: tauri::State<'_, AppState>, session: u32, volume_db: f32) -> Result<(), String> {
+fn set_volume_adjustment(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    session: u32,
+    volume_db: f32,
+) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        log::info!("Setting volume adjustment for session {} to {} dB", session, volume_db);
+        log::info!(
+            "Setting volume adjustment for session {} to {} dB",
+            session,
+            volume_db
+        );
         connection.volume_adjustments.send_modify(|adjustments| {
             adjustments.insert(session, volume_db);
         });
@@ -448,7 +515,12 @@ impl NotificationSounds {
         }
     }
 
-    fn play(&self, audio: &audio::AudioModule, sound: NotificationSound, behavior: audio::PlayBehavior) {
+    fn play(
+        &self,
+        audio: &audio::AudioModule,
+        sound: NotificationSound,
+        behavior: audio::PlayBehavior,
+    ) {
         audio.play_cue(self.get(sound), behavior);
     }
 }
@@ -672,29 +744,9 @@ async fn connect_internal(
     let mute_client = client.clone();
     let mute_app = app.clone();
     let mut universal_muter = match UniversalMuter::new(move |muted| {
-        // Windows may report a press that matches what we already asked for
-        // (e.g. echoing a confirmation), so only act on real changes.
-        let already_requested = matches!(
-            mute_client.self_mute_status(),
-            SelfMuteStatus::Muting | SelfMuteStatus::Muted
-        );
-        if already_requested == muted {
-            return;
-        }
-        if let Err(e) = mute_client.set_self_mute(muted) {
+        request_self_mute(&mute_app, &mute_client, muted).unwrap_or_else(|e| {
             log::warn!("Universal mute couldn't change mute: {e}");
-            return;
-        }
-        let state = mute_app.state::<AppState>();
-        state.sounds.play(
-            &state.audio_module,
-            if muted {
-                NotificationSound::Muted
-            } else {
-                NotificationSound::Unmuted
-            },
-            audio::PlayBehavior::Overlap,
-        );
+        });
     }) {
         Ok(muter) => Some(muter),
         Err(e) => {
@@ -787,7 +839,7 @@ async fn connect_internal(
                     log::warn!("Failed to send mic audio: {e}");
                 }
             },
-            mumbo_audio::speaker::Mixer::new(audio, volumes_rx, call_over_rx),
+            Mixer::new(audio, volumes_rx, call_over_rx),
         )
         .map_err(|e| Error::other(format!("Failed to start audio module: {}", e)))?;
     // We're never reported as joining, and starting the audio drops sounds
@@ -807,7 +859,7 @@ async fn connect_internal(
     *state.connection.lock().unwrap() = Some(MumbleConnection {
         id: connection_id,
         client,
-        volume_adjustments: volumes_tx
+        volume_adjustments: volumes_tx,
     });
 
     log::info!("Connected to server");
@@ -838,7 +890,10 @@ fn describe_connect_error(error: &proto::client::MumbleConnectionError) -> Strin
         // Murmur hangs up on an address it has autobanned, before even
         // finishing TLS; a server that's shutting down looks the same.
         MumbleConnectionError::IoError(e)
-            if matches!(e.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset) =>
+            if matches!(
+                e.kind(),
+                ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+            ) =>
         {
             format!(
                 "The server hung up before the connection was set up. It may be restarting, \
@@ -929,13 +984,19 @@ mod tests {
     #[test]
     fn joins_leaves_and_messages_have_sounds() {
         let sound = |event| notification_sound(&event);
-        assert_eq!(sound(MumbleEvent::ChatMessage), Some(NotificationSound::Message));
+        assert_eq!(
+            sound(MumbleEvent::ChatMessage),
+            Some(NotificationSound::Message)
+        );
         assert_eq!(
             sound(MumbleEvent::UserJoined { user: user(false) }),
             Some(NotificationSound::UserJoined)
         );
         assert_eq!(
-            sound(MumbleEvent::UserLeft { user: user(false), removal: None }),
+            sound(MumbleEvent::UserLeft {
+                user: user(false),
+                removal: None
+            }),
             Some(NotificationSound::UserLeft)
         );
         assert_eq!(sound(MumbleEvent::UsersChanged), None);
@@ -948,10 +1009,41 @@ mod tests {
 
     #[test]
     fn being_kicked_ourselves_has_no_leave_sound() {
-        let event = MumbleEvent::UserLeft { user: user(true), removal: None };
+        let event = MumbleEvent::UserLeft {
+            user: user(true),
+            removal: None,
+        };
 
         assert_eq!(notification_sound(&event), None);
     }
+    use crate::test_util::tone_strength;
+    use mumbo_core::mixer::MIX_FRAME_SAMPLES;
+
+    /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would.
+    fn tone_packets(frequency: f32, amplitude: f32, packets: usize) -> Vec<Vec<u8>> {
+        const PACKET_SAMPLES: usize = 960;
+        let mut encoder = opus::Encoder::new(
+            audio::SPEAKER_SAMPLE_RATE,
+            opus::Channels::Mono,
+            opus::Application::Voip,
+        )
+        .unwrap();
+        (0..packets)
+            .map(|packet| {
+                let pcm: Vec<f32> = (0..PACKET_SAMPLES)
+                    .map(|i| {
+                        let t = (packet * PACKET_SAMPLES + i) as f32
+                            / audio::SPEAKER_SAMPLE_RATE as f32;
+                        (t * frequency * std::f32::consts::TAU).sin() * amplitude
+                    })
+                    .collect();
+                let mut encoded = [0u8; 4000];
+                let len = encoder.encode_float(&pcm, &mut encoded).unwrap();
+                encoded[..len].to_vec()
+            })
+            .collect()
+    }
+
     #[test]
     fn departed_users_lose_their_volume_adjustment() {
         let (volumes, _volumes_rx) = watch::channel(HashMap::from([(3, -6.0), (5, -12.0)]));
@@ -973,9 +1065,110 @@ mod tests {
         assert!(!volumes_rx.has_changed().unwrap());
     }
 
+    /// For a `Mixer` that ends as soon as its connection closes.
+    fn call_already_over() -> tokio::sync::oneshot::Receiver<()> {
+        tokio::sync::oneshot::channel().1
+    }
+
     /// Everyone lands in the dev server's root channel, so tests running at
-    /// once would kick each other. Tests using it take turns.
+    /// once would hear (or kick) each other. Tests using it take turns.
     static DEV_SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Needs the dev server from dev/mumble-server (`npm run mumble:up`), on
+    /// localhost:64738 with password "test". Two clients join the root channel;
+    /// one talks for a second and the other's mixer mixes it, with the talker's
+    /// volume adjusted to `volume_db` if given. Returns each 100 ms of the mix as
+    /// (RMS, strength of an unrelated frequency).
+    async fn mix_a_talker(test: &str, volume_db: Option<f32>) -> Vec<(f32, f32)> {
+        let _turn = DEV_SERVER.lock().await;
+        let connect = |role: &str| {
+            proto::client::connect(ConnectionOptions {
+                server: "localhost".into(),
+                port: Some(64738),
+                password: Some("test".into()),
+                // Unique names, even across tests running at once: a duplicate
+                // name kicks the earlier session.
+                username: Some(format!("mumbo-e2e-{test}-{role}-{}", std::process::id())),
+                ..Default::default()
+            })
+        };
+        let listener = connect("listener").await.expect("connecting the listener");
+        let talker = connect("talker").await.expect("connecting the talker");
+        let talker_session = talker
+            .client
+            .state()
+            .lock()
+            .unwrap()
+            .current_user()
+            .expect("the talker knows who it is")
+            .session;
+
+        let talking = {
+            let client = talker.client.clone();
+            tokio::spawn(async move {
+                let packets = tone_packets(440.0, 0.5, 50); // one second
+                for (i, packet) in packets.iter().enumerate() {
+                    // Frame numbers count 10 ms; a packet is 20 ms.
+                    client
+                        .send_audio(packet, i as u64 * 2, i == packets.len() - 1)
+                        .unwrap();
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+        };
+
+        let (volumes, volumes_rx) = watch::channel(HashMap::new());
+        let mut mixer = Mixer::new(listener.audio, volumes_rx, call_already_over());
+        if let Some(volume_db) = volume_db {
+            volumes.send_modify(|volumes| {
+                volumes.insert(talker_session, volume_db);
+            });
+        }
+        let mut mixed = Vec::new();
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(10));
+        for _ in 0..250 {
+            tick.tick().await;
+            let frame = mixer
+                .next_frame()
+                .unwrap()
+                .expect("the listener stayed connected");
+            mixed.extend(frame.map(|s| s as f32 / i16::MAX as f32));
+        }
+        talking.await.unwrap();
+        listener.client.disconnect();
+        talker.client.disconnect();
+
+        // Judge 100 ms at a time. The level is checked, not the pitch: NetEq's time
+        // stretching bends a pure tone when audio arrives in real time (see TODO.md).
+        mixed
+            .as_chunks::<{ MIX_FRAME_SAMPLES * 10 }>()
+            .0
+            .iter()
+            .map(|w| {
+                let rms = (w.iter().map(|s| s * s).sum::<f32>() / w.len() as f32).sqrt();
+                (rms, tone_strength(w, 3000.0))
+            })
+            .collect()
+    }
+
+    /// Exercises the network, decoding and mixing together. Run with
+    /// `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn audio_sent_by_one_client_is_mixed_for_another() {
+        let windows = mix_a_talker("plain", None).await;
+        // A 0.5-amplitude sine has an RMS of about 0.35.
+        let loud = windows.iter().filter(|(rms, _)| *rms > 0.25).count();
+        assert!(
+            loud >= 5,
+            "the talker was heard in only {loud} of {} windows: {windows:.3?}",
+            windows.len()
+        );
+        assert!(
+            windows.iter().all(|(_, other)| *other < 0.02),
+            "unrelated frequency in the mix"
+        );
+    }
 
     /// Joins the dev server as a fresh user, for tests of our own state.
     async fn join_dev_server(test: &str) -> Connection {
@@ -1009,8 +1202,7 @@ mod tests {
         SelfState { mute, deaf }
     }
 
-    /// Needs the dev server from dev/mumble-server (`npm run mumble:up`).
-    /// Run with `cargo test -- --ignored`.
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
     async fn self_state_is_pending_until_the_server_confirms_deafen_and_unmute() {
@@ -1032,8 +1224,7 @@ mod tests {
         me.client.disconnect();
     }
 
-    /// Needs the dev server from dev/mumble-server (`npm run mumble:up`).
-    /// Run with `cargo test -- --ignored`.
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
     async fn undeafening_returns_to_the_mute_from_before() {
@@ -1051,10 +1242,138 @@ mod tests {
         me.client.disconnect();
     }
 
+    /// An app that isn't shown, for what a mute request does besides telling
+    /// the server. The counter is how many times the UI was told to refresh.
+    fn app_counting_refreshes() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let app = tauri::test::mock_app();
+        app.manage(AppState {
+            connection: Default::default(),
+            audio_module: audio::AudioModule::new(Default::default()).unwrap(),
+            sounds: NotificationSounds::load().unwrap(),
+        });
+        let refreshes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = refreshes.clone();
+        app.listen("session-changed", move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        (app, refreshes)
+    }
+
+    /// How many (mute, unmute) sounds have started. None finish in these
+    /// tests, because no call is playing them.
+    fn mute_sounds(app: &tauri::App<tauri::test::MockRuntime>) -> (usize, usize) {
+        let state = app.state::<AppState>();
+        (
+            state.audio_module.times_started(&state.sounds.muted),
+            state.audio_module.times_started(&state.sounds.unmuted),
+        )
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn a_mute_request_shows_and_sounds_before_the_server_confirms() {
+        use SelfDeafStatus::Undeafened;
+        use SelfMuteStatus::*;
+        use std::sync::atomic::Ordering::SeqCst;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("request-mute").await;
+        let (app, refreshes) = app_counting_refreshes();
+
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Undeafened));
+        assert_eq!(mute_sounds(&app), (1, 0));
+        assert_eq!(refreshes.load(SeqCst), 1);
+        until_self_state(&mut me, state(Muted, Undeafened)).await;
+
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(self_state(&me.client), state(Unmuting, Undeafened));
+        assert_eq!(mute_sounds(&app), (1, 1));
+        assert_eq!(refreshes.load(SeqCst), 2);
+        until_self_state(&mut me, state(Unmuted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
+    /// Windows echoes our own mutes back as requests, before or after the
+    /// server confirms them. Needs the dev server, like `mix_a_talker`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn repeating_a_mute_request_does_nothing_whether_muting_or_muted() {
+        use SelfDeafStatus::Undeafened;
+        use SelfMuteStatus::*;
+        use std::sync::atomic::Ordering::SeqCst;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("repeat-mute").await;
+        let (app, refreshes) = app_counting_refreshes();
+
+        // Already unmuted.
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(mute_sounds(&app), (0, 0));
+
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Undeafened));
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(mute_sounds(&app), (1, 0), "repeated while muting");
+
+        until_self_state(&mut me, state(Muted, Undeafened)).await;
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(mute_sounds(&app), (1, 0), "repeated once muted");
+        assert_eq!(refreshes.load(SeqCst), 1);
+        me.client.disconnect();
+    }
+
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn unmuting_while_still_muting_ends_up_unmuted() {
+        use SelfDeafStatus::Undeafened;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("cancel-mute").await;
+        let (app, _) = app_counting_refreshes();
+
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        assert_eq!(self_state(&me.client), state(Muting, Undeafened));
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(mute_sounds(&app), (1, 1));
+
+        // Let the server answer both. It'd be left `Unmuting` if the server
+        // had only heard about the mute.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            while me.events.recv().await.is_some() {}
+        })
+        .await;
+        assert_eq!(self_state(&me.client), state(Unmuted, Undeafened));
+        me.client.disconnect();
+    }
+
+    /// Even if we were muted before deafening, which undeafening alone would
+    /// return to. Needs the dev server, like `mix_a_talker`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn requesting_unmute_while_deafened_undeafens_too() {
+        use SelfDeafStatus::*;
+        use SelfMuteStatus::*;
+        let _turn = DEV_SERVER.lock().await;
+        let mut me = join_dev_server("unmute-deafened").await;
+        let (app, _) = app_counting_refreshes();
+        request_self_mute(app.handle(), &me.client, true).unwrap();
+        me.client.set_self_deaf(true).unwrap();
+        until_self_state(&mut me, state(Muted, Deafened)).await;
+
+        request_self_mute(app.handle(), &me.client, false).unwrap();
+        assert_eq!(self_state(&me.client), state(Unmuting, Undeafening));
+        assert_eq!(mute_sounds(&app), (1, 1));
+        until_self_state(&mut me, state(Unmuted, Undeafened)).await;
+        me.client.disconnect();
+    }
+
     /// Murmur silently drops our state changes past a burst of about 5, so
     /// thrashing can leave the server behind. What we show must still be the
-    /// last thing the user asked for. Needs the dev server from
-    /// dev/mumble-server (`npm run mumble:up`).
+    /// last thing the user asked for. Needs the dev server, like `mix_a_talker`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
     async fn thrashing_mute_still_shows_the_last_request() {
@@ -1078,8 +1397,7 @@ mod tests {
         me.client.disconnect();
     }
 
-    /// Needs the dev server from dev/mumble-server (`npm run mumble:up`), on
-    /// localhost:64738 with password "test". Run with `cargo test -- --ignored`.
+    /// Needs the dev server, like `mix_a_talker`. Run with `cargo test -- --ignored`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
     async fn connecting_again_under_our_name_removes_us_and_says_why() {
@@ -1093,7 +1411,12 @@ mod tests {
                 ..Default::default()
             })
         };
-        let Connection { client, debug, audio, events } = connect().await.expect("connecting the first time");
+        let Connection {
+            client,
+            debug,
+            audio,
+            events,
+        } = connect().await.expect("connecting the first time");
         let removals = debug.resubscribe();
         let followed = tokio::spawn(async move {
             let _audio = audio; // Keep receiving audio, as the app does.
@@ -1115,6 +1438,24 @@ mod tests {
                 by: None,
                 banned: false,
             }
+        );
+    }
+
+    /// Adds volume adjustment to the above. Run with `cargo test -- --ignored`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn a_talkers_volume_adjustment_applies_to_their_mixed_audio() {
+        let windows = mix_a_talker("volume", Some(-12.0)).await;
+        // -12 dB is a quarter of the amplitude: an RMS of about 0.09, not 0.35.
+        let heard = windows.iter().filter(|(rms, _)| *rms > 0.06).count();
+        assert!(
+            heard >= 5,
+            "the talker was heard in only {heard} of {} windows: {windows:.3?}",
+            windows.len()
+        );
+        assert!(
+            windows.iter().all(|(rms, _)| *rms < 0.15),
+            "the talker wasn't turned down: {windows:.3?}"
         );
     }
 
@@ -1158,7 +1499,10 @@ mod tests {
             let description = describe_connect_error(&error);
             assert!(description.contains("hung up"), "unclear: {description}");
             // The original error stays, for anyone debugging.
-            assert!(description.contains(&error.to_string()), "lost the cause: {description}");
+            assert!(
+                description.contains(&error.to_string()),
+                "lost the cause: {description}"
+            );
         }
     }
 
@@ -1176,7 +1520,12 @@ mod tests {
         state
     }
 
-    fn user_remove(session: u32, actor: Option<u32>, reason: Option<&str>, ban: Option<bool>) -> proto::ServerToClientMessage {
+    fn user_remove(
+        session: u32,
+        actor: Option<u32>,
+        reason: Option<&str>,
+        ban: Option<bool>,
+    ) -> proto::ServerToClientMessage {
         proto::ServerToClientMessage::UserRemove(proto::raw::UserRemove {
             session,
             actor,
@@ -1213,7 +1562,11 @@ mod tests {
         let message = user_remove(7, None, Some(""), None);
         assert_eq!(
             removal_of(&message, 7, &state_with_admin()),
-            Some(DisconnectReason::Removed { reason: None, by: None, banned: false })
+            Some(DisconnectReason::Removed {
+                reason: None,
+                by: None,
+                banned: false
+            })
         );
     }
 
@@ -1225,7 +1578,11 @@ mod tests {
 
     #[test]
     fn a_removal_explains_a_disconnect_best() {
-        let removed = DisconnectReason::Removed { reason: None, by: None, banned: false };
+        let removed = DisconnectReason::Removed {
+            reason: None,
+            by: None,
+            banned: false,
+        };
         assert_eq!(
             disconnect_reason(Some(removed.clone()), Some("IO error".into())),
             removed
@@ -1234,10 +1591,15 @@ mod tests {
 
     #[test]
     fn without_a_removal_the_sdk_says_how_the_connection_ended() {
-        assert_eq!(disconnect_reason(None, None), DisconnectReason::ServerClosed);
+        assert_eq!(
+            disconnect_reason(None, None),
+            DisconnectReason::ServerClosed
+        );
         assert_eq!(
             disconnect_reason(None, Some("IO error: peer closed connection".into())),
-            DisconnectReason::ConnectionLost { detail: "IO error: peer closed connection".into() }
+            DisconnectReason::ConnectionLost {
+                detail: "IO error: peer closed connection".into()
+            }
         );
     }
 
@@ -1246,7 +1608,11 @@ mod tests {
     fn disconnect_reasons_serialize_as_tagged_objects() {
         let json = |reason| serde_json::to_value(Disconnected { reason }).unwrap();
         assert_eq!(
-            json(DisconnectReason::Removed { reason: Some("go away".into()), by: None, banned: true }),
+            json(DisconnectReason::Removed {
+                reason: Some("go away".into()),
+                by: None,
+                banned: true
+            }),
             serde_json::json!({ "reason": { "kind": "removed", "reason": "go away", "by": null, "banned": true } })
         );
         assert_eq!(
@@ -1254,7 +1620,9 @@ mod tests {
             serde_json::json!({ "reason": { "kind": "server_closed" } })
         );
         assert_eq!(
-            json(DisconnectReason::ConnectionLost { detail: "IO error".into() }),
+            json(DisconnectReason::ConnectionLost {
+                detail: "IO error".into()
+            }),
             serde_json::json!({ "reason": { "kind": "connection_lost", "detail": "IO error" } })
         );
     }

@@ -7,15 +7,12 @@ use cpal::{
     DeviceId,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+pub use mumbo_audio::speaker::{Cue, PlayBehavior, SPEAKER_SAMPLE_RATE};
 use mumbo_audio::{
     PipelineError,
     mic::{DESIRED_INPUT_SAMPLE_RATE, MicFrameSink, MicPipeline, apm_config, audio_processing},
-    speaker::{
-        PLAYBACK_QUEUE_SAMPLES, PlayingCue, SPEAKER_SAMPLE_RATE, SpeakerSource, start_cue,
-        top_up_output,
-    },
+    speaker::{PLAYBACK_QUEUE_SAMPLES, PlayingCue, SpeakerSource, start_cue, top_up_output},
 };
-pub use mumbo_audio::speaker::{Cue, PlayBehavior};
 use ringbuf::{
     HeapRb,
     traits::{Consumer, Observer, Producer, Split},
@@ -308,6 +305,13 @@ impl AudioModule {
     /// are only open then.
     pub fn play_cue(&self, cue: &Cue, behavior: PlayBehavior) {
         start_cue(&mut self.cues.lock().unwrap(), cue, behavior);
+    }
+
+    /// How many times `cue` has started and not yet finished.
+    #[cfg(test)]
+    pub fn times_started(&self, cue: &Cue) -> usize {
+        let cues = self.cues.lock().unwrap();
+        cues.iter().filter(|playing| playing.is_of(cue)).count()
     }
 
     pub fn noise_suppression(&self) -> tokio::sync::watch::Receiver<bool> {

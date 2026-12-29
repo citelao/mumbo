@@ -1,0 +1,44 @@
+# iOS app
+
+A Swift UI app, with access to some Rust code.
+
+## Usage
+
+### Initial setup
+
+Initial setup:
+
+```bash
+npm run ios:generate # from root
+# ./build-rust.sh
+# xcodegen generate
+
+brew install xcode-build-server # optional: Swift autocomplete in VS Code
+```
+
+### Developer loop
+
+Then launch the .xcodeproj & develop normally. You can also build:
+
+```bash
+# Build from Xcode *or*:
+xcodebuild -project Mumbo.xcodeproj -scheme Mumbo -destination 'platform=iOS Simulator,name=iPhone Air' -derivedDataPath build -quiet build
+xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/Mumbo.app && xcrun simctl launch booted com.citelao.mumbo
+```
+
+### After changing Rust
+
+Building in Xcode automatically rebuilds any Rust code that has changed.
+
+You can also verify Rust:
+
+```bash
+npm run ios:check # from root, or:
+cargo check -p mumbo-ffi
+```
+
+### After changing `project.yml`
+
+```bash
+xcodegen generate
+```

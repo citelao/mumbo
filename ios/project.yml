@@ -1,0 +1,65 @@
+name: Mumbo
+options:
+  bundleIdPrefix: com.citelao
+  # Lets VS Code understand the Swift code, if you have the tool for it
+  postGenCommand: |
+    if command -v xcode-build-server > /dev/null; then
+      cd .. && xcode-build-server config -project ios/Mumbo.xcodeproj -scheme Mumbo
+    fi
+targets:
+  Mumbo:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    scheme:
+      testTargets:
+        - MumboTests
+    sources:
+      - Sources
+      - Generated
+      # shared with the Tauri app
+      - ../assets/macos_icon.icon
+      - ../assets/sound_join.mp3
+      - ../assets/sound_leave.mp3
+    preBuildScripts:
+      - name: Build Rust
+        script: ./build-rust.sh
+        basedOnDependencyAnalysis: false # run every time; Cargo knows what changed
+        outputFiles:
+          - $(PROJECT_DIR)/Generated/mumbo_ffi.swift
+    info:
+      path: Sources/Info.plist
+      properties:
+        UILaunchScreen: {}
+        UIBackgroundModes:
+          - audio
+          - voip
+        NSLocalNetworkUsageDescription: mumbo connects to Mumble servers on your network.
+        NSMicrophoneUsageDescription: mumbo sends your voice to the people in your channel.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.citelao.mumbo
+        ASSETCATALOG_COMPILER_APPICON_NAME: macos_icon
+        SWIFT_VERSION: 5.0
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: TG3Q7CDYN8
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridging.h
+        # build-rust.sh reads and writes outside what Xcode's sandbox allows
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        OTHER_LDFLAGS: -lmumbo_ffi
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(PROJECT_DIR)/../target/aarch64-apple-ios/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/../target/aarch64-apple-ios-sim/release
+  MumboTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - Tests
+    dependencies:
+      - target: Mumbo
+    settings:
+      base:
+        SWIFT_VERSION: 5.0
+        GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64

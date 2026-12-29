@@ -14,6 +14,10 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+
+    "ios:check": "cargo check -p mumbo-ffi",
+    "ios:generate": "./ios/build-rust.sh && cd ios && xcodegen generate --use-cache",
+
     "mumble:up": "podman compose -f dev/mumble-server/compose.yaml up -d",
     "mumble:down": "podman compose -f dev/mumble-server/compose.yaml down",
     "mumble:logs": "podman compose -f dev/mumble-server/compose.yaml logs -f",
@@ -46,7 +50,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "^2.13.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.8",
