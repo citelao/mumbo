@@ -70,9 +70,31 @@ struct CallNoticeRow: View {
     }
 }
 
+extension View {
+    /// Explains why unmuting didn't work.
+    func microphoneAlert(isPresented: Binding<Bool>) -> some View {
+        modifier(MicrophoneAlert(isPresented: isPresented))
+    }
+}
+
+private struct MicrophoneAlert: ViewModifier {
+    @Binding var isPresented: Bool
+    @Environment(\.openURL) private var openURL
+
+    func body(content: Content) -> some View {
+        content.alert("mumbo can’t use your microphone", isPresented: $isPresented) {
+            Button("Open Settings") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
+            Button("Stay Muted", role: .cancel) {}
+        } message: {
+            Text("To talk, allow the microphone in Settings, then join the server again.")
+        }
+    }
+}
+
 /// The mock conversation, with changes to how we appear in it.
 struct NoticeDemo: View {
     var isOnHold = false
+    var needsMicrophone = false
     var change: (inout User) -> Void = { _ in }
 
     var body: some View {
@@ -81,6 +103,7 @@ struct NoticeDemo: View {
         return ConversationView(
             serverName: "WarmItUp", users: users, channels: Channel.mocks, isMuted: users[0].selfMute,
             isDeafened: users[0].selfDeaf, isOnHold: isOnHold, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+            .microphoneAlert(isPresented: .constant(needsMicrophone))
     }
 }
 
@@ -94,4 +117,8 @@ struct NoticeDemo: View {
 
 #Preview("On hold") {
     NoticeDemo(isOnHold: true)
+}
+
+#Preview("Microphone not allowed") {
+    NoticeDemo(needsMicrophone: true) { $0.selfMute = true }
 }

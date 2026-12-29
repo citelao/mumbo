@@ -20,6 +20,11 @@ final class FakePhone {
         override func fulfill() { isFulfilled = true }
     }
 
+    final class MuteTap: CXSetMutedCallAction {
+        private(set) var hasFailed = false
+        override func fail() { hasFailed = true }
+    }
+
     let systemCall: SystemCall
     private let provider: Provider
     private let controller: Controller
@@ -28,6 +33,8 @@ final class FakePhone {
     private(set) var call: Call?
     /// The last tap on End. iOS turns the audio off once we fulfill it.
     private(set) var endTap: EndTap?
+    /// The last tap on the call screen's mute button.
+    private(set) var muteTap: MuteTap?
     /// Every request the app made, oldest first.
     private(set) var requests: [CXAction] = []
     /// Refuses requests by throwing.
@@ -57,7 +64,10 @@ final class FakePhone {
     func tapMute(_ muted: Bool) async {
         guard let id = call?.id else { return }
         call?.isMuted = muted
-        systemCall.provider(provider, perform: CXSetMutedCallAction(call: id, muted: muted))
+        let action = MuteTap(call: id, muted: muted)
+        muteTap = action
+        systemCall.provider(provider, perform: action)
+        if action.hasFailed { call?.isMuted = !muted }
         await deliverEvents()
     }
 

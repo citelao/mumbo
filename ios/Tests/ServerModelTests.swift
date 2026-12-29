@@ -161,9 +161,9 @@ struct ServerModelTests {
         var me = user(1, isMe: true)
         me.mute = true
         server.session.fakeUsers = [me]
-        server.canSpeak = false // so we join muted
         await model.join(login)
 
+        model.connection?.toggleMute()
         model.connection?.toggleMute()
         await deliverEvents()
         #expect(model.connection?.isSelfMuted == false)

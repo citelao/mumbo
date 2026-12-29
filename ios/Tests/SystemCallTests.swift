@@ -117,6 +117,40 @@ struct SystemCallTests {
         #expect(hasLeft)
     }
 
+    // MARK: Without a microphone
+
+    @Test func unmutingWithoutAMicrophoneExplainsAndStaysMuted() async {
+        server.canSpeak = false
+        await model.join(login)
+        #expect(model.connection?.needsMicrophone == false)
+
+        model.connection?.toggleMute()
+        await deliverEvents()
+        #expect(model.connection?.needsMicrophone == true)
+        #expect(server.session.mutes.isEmpty)
+        expectMuted(true)
+    }
+
+    @Test func unmutingFromTheCallScreenWithoutAMicrophoneExplainsToo() async {
+        server.canSpeak = false
+        await model.join(login)
+        await phone.tapMute(false)
+        #expect(model.connection?.needsMicrophone == true)
+        #expect(server.session.mutes.isEmpty)
+        #expect(model.connection?.isSelfMuted == true)
+        #expect(phone.muteTap?.hasFailed == true) // so iOS puts its button back
+    }
+
+    @Test func canStillDeafenWithoutAMicrophone() async {
+        server.canSpeak = false
+        await model.join(login)
+        model.connection?.toggleDeafen()
+        model.connection?.toggleDeafen()
+        #expect(model.connection?.isSelfDeafened == false)
+        #expect(model.connection?.needsMicrophone == false)
+        expectMuted(true)
+    }
+
     // MARK: Starting
 
     @Test func joiningStartsACall() async {

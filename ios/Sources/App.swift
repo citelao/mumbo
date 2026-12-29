@@ -41,6 +41,7 @@ struct RootView: View {
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
+                .microphoneAlert(isPresented: Bindable(connection).needsMicrophone)
             } else {
                 MainMenu(model: model)
             }

@@ -167,6 +167,7 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
             action.fulfill()
         } catch {
             Self.logger.error("Call mute failed: \(error, privacy: .public)")
+            isMuted = !action.isMuted // failing it puts the call screen's button back
             action.fail()
         }
     }
