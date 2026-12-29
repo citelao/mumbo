@@ -20,6 +20,8 @@ targets:
       # shared with the Tauri app
       - ../assets/macos_icon.icon
       - ../assets/rounded_icon.png
+      - ../assets/mumble_icon.png
+      - ../assets/mumble_license.txt
       - ../assets/sound_join.mp3
       - ../assets/sound_leave.mp3
     preBuildScripts:
