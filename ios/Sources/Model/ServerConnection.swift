@@ -42,6 +42,7 @@ final class ServerConnection {
     let serverName: String
     private(set) var users: [User] = []
     private(set) var channels: [Channel] = []
+    private(set) var messages: [Message] = []
 
     /// What we asked for; the server may not have confirmed it yet.
     private(set) var isSelfMuted: Bool = false
@@ -86,6 +87,7 @@ final class ServerConnection {
             // We joined muted (before testing mic), but if we have mic access, unmute.
             if canSpeak { try session.setSelfMute(mute: false) }
             connection.refresh()
+            connection.readNewMessages() // the server may have a welcome message
 
             // This will start a call, and our delegate will handle creating the audio player.
             systemCall.delegate = connection
@@ -183,6 +185,11 @@ final class ServerConnection {
         channels = session.channels().sorted { $0.channelId < $1.channelId }
     }
 
+    fileprivate func readNewMessages() {
+        guard let session else { return }
+        messages += session.messagesAfter(count: UInt32(messages.count))
+    }
+
     fileprivate func ended(reason: String?) {
         // Keep the first reason: disconnecting ourselves ends up here too.
         endReason = endReason ?? reason ?? "The server closed the connection."
@@ -274,6 +281,10 @@ private final class Listener: SessionListener {
 
     func userLeft() {
         Task { @MainActor [connection] in connection?.play(.leave) }
+    }
+
+    func messagesReceived() {
+        Task { @MainActor [connection] in connection?.readNewMessages() }
     }
 
     func ended(reason: String?) {

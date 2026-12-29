@@ -1,5 +1,7 @@
 //! Prepares Mumble text messages to send, rejecting what the server would and
-//! re-encoding images to fit its limits.
+//! re-encoding images to fit its limits. Reads received ones too.
+
+pub mod received;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use data_url::DataUrl;

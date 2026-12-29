@@ -1,39 +1,26 @@
 import SwiftUI
 
-struct ChatMessage: Identifiable {
-    enum Content {
-        case text(AttributedString)
-        case image
-    }
-
-    var id = UUID()
-    /// `nil` for messages from the server itself.
-    var sender: String?
-    var isSelf = false
-    /// Sent only to us, rather than to the channel.
-    var isPrivate = false
-    var time: Date
-    var content: Content
-}
-
 struct ChatView: View {
     var channelName: String
-    @State var messages = ChatMessage.samples
-    @State private var draft = ""
+    var messages: [Message]
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                // Messages are only ever added, so their positions identify them.
+                ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
                     MessageRow(message: message, showsHeader: startsGroup(at: index))
                 }
             }
             .padding()
         }
         .defaultScrollAnchor(.bottom)
-        .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom, spacing: 12) {
-            MessageComposer(placeholder: "Message \(channelName)", draft: $draft, onSend: send)
+        .overlay {
+            if messages.isEmpty {
+                ContentUnavailableView(
+                    "No Messages", systemImage: "bubble.left.and.bubble.right",
+                    description: Text("You'll see messages sent while you're connected."))
+            }
         }
         .navigationTitle(channelName)
         .navigationBarTitleDisplayMode(.inline)
@@ -45,30 +32,24 @@ struct ChatView: View {
         let previous = messages[index - 1]
         let message = messages[index]
         return previous.sender != message.sender
-            || previous.isPrivate != message.isPrivate
+            || previous.recipients != message.recipients
             || message.time.timeIntervalSince(previous.time) > 5 * 60
-    }
-
-    private func send() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        messages.append(ChatMessage(sender: "Ben", isSelf: true, time: .now, content: .text(AttributedString(text))))
-        draft = ""
     }
 }
 
 struct MessageRow: View {
-    var message: ChatMessage
+    var message: Message
     var showsHeader: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if showsHeader {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(message.sender ?? "Server")
-                        .fontWeight(message.isSelf ? .bold : .semibold)
+                    Text(message.senderName)
+                        .fontWeight(message.sender?.isMe == true ? .bold : .semibold)
                         .foregroundStyle(message.sender == nil ? .secondary : .primary)
-                    if message.isPrivate {
-                        Label("Only you", systemImage: "lock.fill")
+                    if let privacy = message.privacy {
+                        Label(privacy, systemImage: "lock.fill")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -79,75 +60,92 @@ struct MessageRow: View {
                 .padding(.top, 12)
             }
 
-            switch message.content {
-            case .text(let text):
-                Text(text)
-                    .foregroundStyle(message.sender == nil ? .secondary : .primary)
-                    .textSelection(.enabled)
-            case .image:
-                // Stands in for a picture someone sent.
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(.quaternary)
-                    .overlay { Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary) }
-                    .aspectRatio(4 / 3, contentMode: .fit)
-                    .frame(maxWidth: 240)
-                    .accessibilityLabel("Image")
+            ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+                switch part {
+                case .text(let text):
+                    Text(text)
+                        .foregroundStyle(message.sender == nil ? .secondary : .primary)
+                        .textSelection(.enabled)
+                case .image(let data, let size):
+                    MessageImage(data: data, size: size)
+                case .hiddenImage:
+                    HiddenImage()
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-struct MessageComposer: View {
-    var placeholder: String
-    @Binding var draft: String
-    var onSend: () -> Void
+struct MessageImage: View {
+    private enum Loading { case loading, loaded(UIImage), failed }
+
+    var data: Data
+    var size: CGSize
+    @State private var loading = Loading.loading
 
     var body: some View {
-        HStack(alignment: .bottom) {
-            Button("Add image", systemImage: "photo") {
-                // Pick an image
-            }
-            .labelStyle(.iconOnly)
-            .frame(width: 44, height: 44)
-
-            TextField(placeholder, text: $draft, axis: .vertical)
-                .lineLimit(1...5)
-                .padding(.vertical, 11)
-
-            Button("Send", systemImage: "arrow.up.circle.fill", action: onSend)
-                .labelStyle(.iconOnly)
-                .font(.title)
-                .frame(width: 44, height: 44)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        switch loading {
+        case .loading:
+            sized(Rectangle().fill(.quaternary), to: size)
+                .accessibilityLabel("Loading image")
+                .task {
+                    loading = await ImageDecoder.shared.decode(data).map(Loading.loaded) ?? .failed
+                }
+        case .loaded(let image):
+            // Photos can be stored sideways, so go by the decoded size.
+            sized(Image(uiImage: image).resizable(), to: image.size)
+                .accessibilityLabel("Image")
+        case .failed:
+            HiddenImage()
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
-        .padding(.horizontal)
-        .padding(.bottom, 8)
+    }
+
+    private func sized(_ content: some View, to size: CGSize) -> some View {
+        content
+            .aspectRatio(size, contentMode: .fit)
+            .frame(maxWidth: size.width, maxHeight: min(size.height, 360), alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 
-extension ChatMessage {
-    static var samples: [ChatMessage] {
-        func ago(_ minutes: Double) -> Date { .now.addingTimeInterval(-minutes * 60) }
-        var link = AttributedString("mumble.info")
-        link.link = URL(string: "https://www.mumble.info")
+struct HiddenImage: View {
+    var body: some View {
+        Label("This image can't be shown", systemImage: "photo.badge.exclamationmark")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+    }
+}
 
-        return [
-            ChatMessage(time: ago(42), content: .text("Welcome to WarmItUp! Be nice.")),
-            ChatMessage(sender: "Frend", time: ago(30), content: .text("anyone on tonight?")),
-            ChatMessage(sender: "Frend", time: ago(29), content: .text("I have an hour, maybe two if I skip dinner, which I am strongly considering")),
-            ChatMessage(sender: "Ben", isSelf: true, time: ago(27), content: .text("yes! give me ten minutes")),
-            ChatMessage(sender: "Quiet Frend", time: ago(12), content: .text("my mic is broken so I'm just typing")),
-            ChatMessage(sender: "Quiet Frend", time: ago(12), content: .image),
-            ChatMessage(sender: "Chatty Frend", isPrivate: true, time: ago(5), content: .text("psst, come to Team A")),
-            ChatMessage(sender: "Frend", time: ago(1), content: .text("new version is out: " + link))
+/// Decodes one image at a time, or several large ones at once could use up our memory.
+actor ImageDecoder {
+    static let shared = ImageDecoder()
+
+    /// `nil` if the image is broken, as anyone can send us one.
+    func decode(_ data: Data) -> UIImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, // turns photos the right way up
+            kCGImageSourceThumbnailMaxPixelSize: 1600, // the largest that mumbo sends
+            kCGImageSourceShouldCacheImmediately: true // or it would decode on the main thread
         ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { return nil }
+        return UIImage(cgImage: image)
     }
 }
 
+#if DEBUG
 #Preview("Chat") {
     NavigationStack {
-        ChatView(channelName: "Games")
+        ChatView(channelName: "Games", messages: Message.mocks)
     }
 }
+
+#Preview("Empty chat") {
+    NavigationStack {
+        ChatView(channelName: "Games", messages: [])
+    }
+}
+#endif
