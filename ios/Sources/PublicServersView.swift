@@ -1,7 +1,5 @@
 import SwiftUI
 
-// A mockup: the servers and their numbers are made up. The regions and the checking are real.
-
 enum PublicRegion: String, CaseIterable {
     case northAmerica = "North America"
     case europe = "Europe"
@@ -29,7 +27,7 @@ enum PublicRegion: String, CaseIterable {
     }
 }
 
-struct PublicServer: Identifiable {
+struct PublicServer: Codable, Identifiable {
     var name: String
     var countryCode: String
     var host: String
@@ -61,21 +59,56 @@ extension [PublicServer] {
     }
 }
 
-/// Pick a region, or search them all. This doesn't contact any servers.
+/// Pick a region, or search them all. This doesn't contact any of the servers.
 struct PublicServersView: View {
     var model: ServerModel
-    var servers: [PublicServer]
+    var list: PublicServerList
     var yourRegion = PublicRegion.yours
     @State var search = ""
     /// Shared by the regions, so the limit is too.
-    @State var statuses = ServerStatuses(fetchStats: limited(to: 4, PublicServer.mockStats))
-
-    private var matches: [PublicServer] {
-        servers.filter { $0.name.localizedCaseInsensitiveContains(search) }.sortedByName
-    }
+    @State var statuses = ServerStatuses(fetchStats: limited(to: 4) { server in
+        try await serverStats(server: server.host, port: server.port)
+    })
 
     var body: some View {
-        List {
+        Group {
+            if list.servers != nil {
+                loaded
+            } else if let failure = list.failure {
+                ContentUnavailableView {
+                    Label("Couldn’t load the servers", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    Button("Try again", action: refresh)
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle("Public servers")
+        .toolbar {
+            if list.isLoading {
+                ProgressView()
+            } else {
+                Button("Refresh", systemImage: "arrow.clockwise", action: refresh)
+            }
+        }
+        .task { await list.loadIfNeeded() }
+    }
+
+    private func refresh() {
+        statuses.clear()
+        Task { await list.refresh() }
+    }
+
+    private var loaded: some View {
+        let matches = (list.servers ?? []).filter { $0.name.localizedCaseInsensitiveContains(search) }
+        return List {
+            if let failure = list.failure {
+                Text("Couldn’t refresh: \(failure)")
+                    .foregroundStyle(.red)
+            }
             if search.isEmpty {
                 regions
             } else {
@@ -84,7 +117,6 @@ struct PublicServersView: View {
                 }
             }
         }
-        .navigationTitle("Public servers")
         .searchable(text: $search, prompt: "Search all regions")
         .overlay {
             if !search.isEmpty && matches.isEmpty { ContentUnavailableView.search(text: search) }
@@ -115,35 +147,65 @@ struct PublicServersView: View {
     }
 
     private func servers(in region: PublicRegion) -> [PublicServer] {
-        servers.filter { $0.region == region }
+        list.serversByRegion[region] ?? []
     }
 }
 
 struct PublicRegionView: View {
     var model: ServerModel
     var region: PublicRegion
-    var servers: [PublicServer]
     var statuses: ServerStatuses
+    private let countries: [(name: String, servers: [PublicServer])]
 
     /// Off until you turn it on, for every region.
     @AppStorage("canCheckPublicServers") private var canCheck = false
+    @AppStorage("hidesEmptyPublicServers") private var hidesEmpty = false
+    /// Goes up each time you pull to refresh, so the rows on screen check again.
+    @State private var refreshes = 0
 
-    private var countries: [(name: String, servers: [PublicServer])] {
-        Dictionary(grouping: servers, by: \.country)
-            .map { (name: $0.key, servers: $0.value.sortedByName) }
+    /// Pass the servers in the order to show them.
+    init(model: ServerModel, region: PublicRegion, servers: [PublicServer], statuses: ServerStatuses) {
+        self.model = model
+        self.region = region
+        self.statuses = statuses
+        // Only once, since there can be hundreds.
+        countries = Dictionary(grouping: servers, by: \.country)
+            .map { (name: $0.key, servers: $0.value) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// Only hides servers that told us they're empty, not ones we haven't heard from.
+    func countries(hidingEmpty: Bool) -> [(name: String, servers: [PublicServer])] {
+        guard hidingEmpty else { return countries }
+        return countries
+            .map { country in
+                (name: country.name, servers: country.servers.filter { server in
+                    if case .online(let stats) = statuses[server.known] { stats.users > 0 } else { true }
+                })
+            }
+            .filter { !$0.servers.isEmpty }
+    }
+
     var body: some View {
+        let shown = countries(hidingEmpty: canCheck && hidesEmpty)
         List {
             Section {
-                Toggle("Show who’s online", isOn: $canCheck)
+                Toggle("Fetch user counts", isOn: $canCheck.animation())
+                if canCheck {
+                    Toggle("Hide empty servers", isOn: $hidesEmpty.animation())
+                }
             } footer: {
-                Text("Contacts the servers you’re looking at, which shares your IP address with them.")
+                Text("Fetching user counts shares your IP address with each server.")
             }
-            ForEach(countries, id: \.name) { country in
+            if shown.isEmpty {
+                Text("Nobody’s on these servers right now.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(shown, id: \.name) { country in
                 Section {
-                    ForEach(country.servers, content: row)
+                    ForEach(country.servers) { server in
+                        PublicServerRow(model: model, server: server, statuses: statuses, canCheck: canCheck, refreshes: refreshes)
+                    }
                 } header: {
                     if countries.count > 1 { Text(country.name) }
                 }
@@ -153,16 +215,30 @@ struct PublicRegionView: View {
             }
         }
         .navigationTitle(region.rawValue)
+        .refreshable {
+            guard canCheck else { return }
+            statuses.clear() // the rest check again when you scroll to them
+            refreshes += 1
+        }
     }
+}
 
-    private func row(for server: PublicServer) -> some View {
+/// Its own view, so a reply redraws the rows on screen rather than the whole list.
+private struct PublicServerRow: View {
+    var model: ServerModel
+    var server: PublicServer
+    var statuses: ServerStatuses
+    var canCheck: Bool
+    var refreshes: Int
+
+    var body: some View {
         let status = statuses[server.known]
-        return PublicServerLink(
+        PublicServerLink(
             model: model,
             server: server,
             detail: canCheck ? Text(status.summary).accessibilityLabel(status.spokenSummary) : nil)
         // Cancelled when the row scrolls away, or you turn it off.
-        .task(id: canCheck) {
+        .task(id: [canCheck ? 1 : 0, refreshes]) {
             guard canCheck, statuses[server.known] == .checking else { return }
             await statuses.update([server.known])
         }
@@ -182,6 +258,7 @@ private struct PublicServerLink: View {
         } label: {
             VStack(alignment: .leading) {
                 Text(server.name).bold()
+                    .lineLimit(2) // some are very long
                 detail
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -191,32 +268,43 @@ private struct PublicServerLink: View {
 }
 
 extension PublicServer {
-    static let disclaimer = "mumbo doesn’t run or check these servers."
+    static let disclaimer = "mumbo does not run these servers or maintain this list."
 }
 
 #Preview("Main menu, no servers") {
-    MainMenu(model: .mock(recentServers: []), publicServers: PublicServer.mocks)
+    MainMenu(model: .mock(recentServers: []), publicServers: .mock)
 }
 
 #Preview("Main menu, recent servers") {
-    MainMenu(model: .mock(recentServers: KnownServer.mocks), statuses: .mock, publicServers: PublicServer.mocks)
+    MainMenu(model: .mock(recentServers: KnownServer.mocks), statuses: .mock, publicServers: .mock)
 }
 
 #Preview("Regions") {
     NavigationStack {
-        PublicServersView(model: .mock(recentServers: []), servers: PublicServer.mocks)
+        PublicServersView(model: .mock(recentServers: []), list: .mock, statuses: .publicMock)
+    }
+}
+
+#Preview("Regions, couldn’t load") {
+    NavigationStack {
+        PublicServersView(model: .mock(recentServers: []), list: .failingMock)
     }
 }
 
 #Preview("Search") {
     NavigationStack {
-        PublicServersView(model: .mock(recentServers: []), servers: PublicServer.mocks, search: "game")
+        PublicServersView(model: .mock(recentServers: []), list: .mock, search: "game", statuses: .publicMock)
     }
 }
 
-#Preview("Region, showing who’s online") {
+#Preview("Region, with user counts") {
     NavigationStack { PublicRegionView.mock(.europe) }
         .defaultAppStorage(.mock(canCheckPublicServers: true))
+}
+
+#Preview("Region, hiding empty servers") {
+    NavigationStack { PublicRegionView.mock(.europe) }
+        .defaultAppStorage(.mock(canCheckPublicServers: true, hidesEmptyPublicServers: true))
 }
 
 #Preview("Region") {

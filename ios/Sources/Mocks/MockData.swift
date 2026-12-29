@@ -109,17 +109,35 @@ extension PublicRegionView {
             model: .mock(recentServers: []),
             region: region,
             servers: PublicServer.mocks.filter { $0.region == region },
-            statuses: ServerStatuses(fetchStats: limited(to: 4, PublicServer.mockStats)))
+            statuses: .publicMock)
+    }
+}
+
+extension ServerStatuses {
+    static var publicMock: ServerStatuses {
+        ServerStatuses(fetchStats: limited(to: 4, PublicServer.mockStats))
+    }
+}
+
+extension PublicServerList {
+    // Made once: a preview that redraws would otherwise get a new one that never loads.
+    static let mock = mock { PublicServer.mocks }
+    static let failingMock = mock { throw URLError(.notConnectedToInternet) }
+
+    /// Kept apart from the list you've really downloaded.
+    static func mock(download: @escaping () async throws -> [PublicServer]) -> PublicServerList {
+        PublicServerList(file: .temporaryDirectory.appending(path: "\(UUID()).json"), download: download)
     }
 }
 
 extension UserDefaults {
     /// Kept apart from your real choice.
-    static func mock(canCheckPublicServers: Bool) -> UserDefaults {
+    static func mock(canCheckPublicServers: Bool, hidesEmptyPublicServers: Bool = false) -> UserDefaults {
         let name = "publicServerMocks"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         defaults.set(canCheckPublicServers, forKey: "canCheckPublicServers")
+        defaults.set(hidesEmptyPublicServers, forKey: "hidesEmptyPublicServers")
         return defaults
     }
 }

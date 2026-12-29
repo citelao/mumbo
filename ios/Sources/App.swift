@@ -27,14 +27,7 @@ extension KnownServer {
 struct RootView: View {
     @Bindable var model: ServerModel
 
-    /// Made up, so only shown when you run it from Xcode, not in TestFlight.
-    private var publicServers: [PublicServer]? {
-        #if DEBUG
-        PublicServer.mocks
-        #else
-        nil
-        #endif
-    }
+    @State private var publicServerList = PublicServerList()
 
     var body: some View {
         Group {
@@ -49,7 +42,7 @@ struct RootView: View {
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
             } else {
-                MainMenu(model: model, publicServers: publicServers)
+                MainMenu(model: model, publicServers: publicServerList)
             }
         }
         .alert("Disconnected", isPresented: $model.wasDropped, presenting: model.connection?.endReason) { _ in
@@ -67,7 +60,7 @@ struct MainMenu: View {
     var model: ServerModel
     @State var statuses = ServerStatuses()
     /// `nil` hides them.
-    var publicServers: [PublicServer]?
+    var publicServers: PublicServerList?
     /// One that didn't work, to fix in the form.
     @State private var loginToFix: ServerLogin?
     @Environment(\.scenePhase) private var scenePhase
@@ -184,7 +177,7 @@ struct MainMenu: View {
     @ViewBuilder private var publicServersLink: some View {
         if let publicServers {
             NavigationLink {
-                PublicServersView(model: model, servers: publicServers)
+                PublicServersView(model: model, list: publicServers)
             } label: {
                 Label("Browse public servers", systemImage: "globe")
             }
