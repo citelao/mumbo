@@ -110,6 +110,62 @@ struct PublicServersTests {
         #expect(checks.values.allSatisfy { $0 == 2 })
     }
 
+    @Test func sortsByUserCountOrPingWithSilentServersLast() async {
+        // users, round trip
+        let replies: [String: (UInt32, UInt64)] = ["a": (1, 100), "b": (5, 300), "c": (5, 200), "e": (0, 20)]
+        let servers = ["d", "a", "b", "c", "e"].enumerated().map { index, name in
+            PublicServer(name: name, countryCode: index % 2 == 0 ? "DE" : "FR", host: name, port: 1)
+        }
+        let statuses = ServerStatuses { server in
+            guard let reply = replies.first(where: { server.host == $0.key })?.value else {
+                throw SessionError.Failed(reason: "No reply")
+            }
+            return ServerStats(users: reply.0, maxUsers: 9, roundTripMs: reply.1)
+        }
+        await statuses.update(servers.map(\.known))
+        let view = PublicRegionView(
+            model: .mock(recentServers: []), region: .europe, servers: servers, statuses: statuses)
+        #expect(view.sorted(by: .users).map(\.name) == ["c", "b", "a", "e", "d"])
+        #expect(view.sorted(by: .ping).map(\.name) == ["e", "a", "c", "b", "d"])
+    }
+
+    @Test(arguments: [true, false])
+    func sortingChecksEveryServerOnceButOnlyWithCountsOn(canCheck: Bool) async throws {
+        let servers = (100..<160).map { PublicServer(name: "\($0)", countryCode: "DE", host: "\($0)", port: 1) }
+        var checks: [KnownServer.ID: Int] = [:]
+        let statuses = ServerStatuses(fetchStats: limited(to: 4) { server in
+            checks[server.id, default: 0] += 1
+            try await Task.sleep(for: .milliseconds(5))
+            return ServerStats(users: 1, maxUsers: 2, roundTripMs: 3)
+        })
+        let window = try show(
+            defaults: .mock(canCheckPublicServers: canCheck), statuses: statuses, servers: servers, sort: .users)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(checks.count == (canCheck ? 60 : 0))
+        #expect(checks.values.allSatisfy { $0 == 1 })
+    }
+
+    @Test(arguments: [true, false])
+    func leavingOrTurningCountsOffStopsCheckingTheRegion(leaves: Bool) async throws {
+        let servers = (100..<160).map { PublicServer(name: "\($0)", countryCode: "DE", host: "\($0)", port: 1) }
+        var checks = 0
+        let defaults = UserDefaults.mock(canCheckPublicServers: true)
+        let window = try show(defaults: defaults, statuses: ServerStatuses(fetchStats: limited(to: 4) { _ in
+            checks += 1
+            try await Task.sleep(for: .milliseconds(100))
+            return ServerStats(users: 1, maxUsers: 2, roundTripMs: 3)
+        }), servers: servers, sort: .users)
+        defer { window.isHidden = true }
+        try await until { checks > 8 }
+        if leaves { window.rootViewController = UIViewController() } else { defaults.set(false, forKey: "canCheckPublicServers") }
+        try await Task.sleep(for: .milliseconds(200))
+        let soFar = checks
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(checks == soFar)
+        #expect(soFar < 60)
+    }
+
     @Test func onlyHidesServersWeKnowAreEmpty() async {
         let servers = ["empty", "busy", "silent", "unchecked"].map {
             PublicServer(name: $0, countryCode: "DE", host: "\($0).example.com", port: 1)
@@ -129,14 +185,18 @@ struct PublicServersTests {
     }
 
     /// Really puts a region on screen, since the rows start the checks.
-    private func show(defaults: UserDefaults, statuses: ServerStatuses) throws -> UIWindow {
+    private func show(
+        defaults: UserDefaults, statuses: ServerStatuses,
+        servers: [PublicServer] = PublicServer.mocks.filter { $0.region == .europe }, sort: PublicSort = .name
+    ) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: PublicRegionView(
             model: .mock(recentServers: []),
             region: .europe,
-            servers: PublicServer.mocks.filter { $0.region == .europe },
-            statuses: statuses).defaultAppStorage(defaults))
+            servers: servers,
+            statuses: statuses,
+            sort: sort).defaultAppStorage(defaults))
         window.isHidden = false
         return window
     }

@@ -151,6 +151,12 @@ struct PublicServersView: View {
     }
 }
 
+enum PublicSort: String, CaseIterable {
+    case name = "Name"
+    case users = "User count"
+    case ping = "Ping"
+}
+
 struct PublicRegionView: View {
     var model: ServerModel
     var region: PublicRegion
@@ -162,9 +168,15 @@ struct PublicRegionView: View {
     @AppStorage("hidesEmptyPublicServers") private var hidesEmpty = false
     /// Goes up each time you pull to refresh, so the rows on screen check again.
     @State private var refreshes = 0
+    /// Not saved, or opening a region could contact every server in it.
+    @State private var sort: PublicSort
+    /// The whole region, once we've checked it all for `sort`. `nil` groups them by country.
+    @State private var sorted: [PublicServer]?
+    @State private var isCheckingAll = false
 
     /// Pass the servers in the order to show them.
-    init(model: ServerModel, region: PublicRegion, servers: [PublicServer], statuses: ServerStatuses) {
+    init(model: ServerModel, region: PublicRegion, servers: [PublicServer], statuses: ServerStatuses, sort: PublicSort = .name) {
+        _sort = State(initialValue: sort)
         self.model = model
         self.region = region
         self.statuses = statuses
@@ -176,6 +188,7 @@ struct PublicRegionView: View {
 
     /// Only hides servers that told us they're empty, not ones we haven't heard from.
     func countries(hidingEmpty: Bool) -> [(name: String, servers: [PublicServer])] {
+        let countries = sorted.map { [(name: "", servers: $0)] } ?? countries
         guard hidingEmpty else { return countries }
         return countries
             .map { country in
@@ -186,6 +199,38 @@ struct PublicRegionView: View {
             .filter { !$0.servers.isEmpty }
     }
 
+    /// Those that didn't reply go last.
+    func sorted(by sort: PublicSort) -> [PublicServer] {
+        let servers = countries.flatMap(\.servers).sortedByName
+        let online = servers.compactMap { server in
+            if case .online(let stats) = statuses[server.known] { (server: server, stats: stats) } else { nil }
+        }
+        let silent = servers.filter { if case .online = statuses[$0.known] { false } else { true } }
+        return online.sorted {
+            sort == .ping
+                ? $0.stats.pingMs < $1.stats.pingMs
+                : ($0.stats.users, $1.stats.pingMs) > ($1.stats.users, $0.stats.pingMs) // then the quickest
+        }.map(\.server) + silent
+    }
+
+    /// Checks every server before moving any, so they don't jump around as replies come in.
+    private func sortAll() async {
+        guard canCheck, sort != .name else {
+            sort = .name // or turning counts back on would contact them all
+            sorted = nil
+            isCheckingAll = false
+            return
+        }
+        let unchecked = countries.flatMap(\.servers).map(\.known).filter { statuses[$0] == .checking }
+        isCheckingAll = !unchecked.isEmpty
+        await statuses.update(unchecked)
+        if Task.isCancelled { return }
+        withAnimation {
+            sorted = sorted(by: sort)
+            isCheckingAll = false
+        }
+    }
+
     var body: some View {
         let shown = countries(hidingEmpty: canCheck && hidesEmpty)
         List {
@@ -193,6 +238,9 @@ struct PublicRegionView: View {
                 Toggle("Fetch user counts", isOn: $canCheck.animation())
                 if canCheck {
                     Toggle("Hide empty servers", isOn: $hidesEmpty.animation())
+                }
+                if isCheckingAll {
+                    CheckProgress(servers: countries.flatMap(\.servers), statuses: statuses)
                 }
             } footer: {
                 Text("Fetching user counts shares your IP address with each server.")
@@ -204,10 +252,12 @@ struct PublicRegionView: View {
             ForEach(shown, id: \.name) { country in
                 Section {
                     ForEach(country.servers) { server in
-                        PublicServerRow(model: model, server: server, statuses: statuses, canCheck: canCheck, refreshes: refreshes)
+                        PublicServerRow(
+                            model: model, server: server, statuses: statuses, canCheck: canCheck,
+                            checksItself: sort == .name, showsCountry: sorted != nil, refreshes: refreshes)
                     }
                 } header: {
-                    if countries.count > 1 { Text(country.name) }
+                    if countries.count > 1 && sorted == nil { Text(country.name) }
                 }
             }
             Section {} footer: {
@@ -220,6 +270,32 @@ struct PublicRegionView: View {
             statuses.clear() // the rest check again when you scroll to them
             refreshes += 1
         }
+        .task(id: [sort.rawValue, "\(canCheck)", "\(refreshes)"]) { await sortAll() }
+        .toolbar {
+            Menu("Sort", systemImage: "arrow.up.arrow.down") {
+                Picker("Sort by", selection: $sort) {
+                    ForEach(PublicSort.allCases, id: \.self) { sort in
+                        Text(sort.rawValue).selectionDisabled(sort != .name && !canCheck)
+                    }
+                }
+                if !canCheck { Text("To sort by user count or ping, turn on “Fetch user counts”.") }
+            }
+        }
+    }
+}
+
+/// Its own view, so a reply redraws this rather than the whole list.
+private struct CheckProgress: View {
+    var servers: [PublicServer]
+    var statuses: ServerStatuses
+
+    var body: some View {
+        let checked = servers.filter { statuses[$0.known] != .checking }.count
+        ProgressView(value: Double(checked), total: Double(servers.count)) {
+            Text("Checked \(checked) of \(servers.count)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -229,17 +305,21 @@ private struct PublicServerRow: View {
     var server: PublicServer
     var statuses: ServerStatuses
     var canCheck: Bool
+    /// Not when the whole region is being checked anyway, or we'd contact it twice.
+    var checksItself: Bool
+    var showsCountry: Bool
     var refreshes: Int
 
     var body: some View {
         let status = statuses[server.known]
+        let country = showsCountry ? "\(server.country) · " : ""
         PublicServerLink(
             model: model,
             server: server,
-            detail: canCheck ? Text(status.summary).accessibilityLabel(status.spokenSummary) : nil)
+            detail: canCheck ? Text(country + status.summary).accessibilityLabel(country + status.spokenSummary) : nil)
         // Cancelled when the row scrolls away, or you turn it off.
-        .task(id: [canCheck ? 1 : 0, refreshes]) {
-            guard canCheck, statuses[server.known] == .checking else { return }
+        .task(id: [canCheck && checksItself ? 1 : 0, refreshes]) {
+            guard canCheck, checksItself, statuses[server.known] == .checking else { return }
             await statuses.update([server.known])
         }
     }
@@ -299,6 +379,11 @@ extension PublicServer {
 
 #Preview("Region, with user counts") {
     NavigationStack { PublicRegionView.mock(.europe) }
+        .defaultAppStorage(.mock(canCheckPublicServers: true))
+}
+
+#Preview("Region, by user count") {
+    NavigationStack { PublicRegionView.mock(.europe, sort: .users) }
         .defaultAppStorage(.mock(canCheckPublicServers: true))
 }
 
