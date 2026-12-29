@@ -116,13 +116,15 @@ struct SystemCallTests {
         #expect(phone.call?.isConnected == true)
     }
 
-    /// Can't tell whether the call screen can turn it off; only a real iPhone can.
-    @Test func startsOnTheSpeaker() async {
+    /// `.defaultToSpeaker` replaces the handset, so the call screen couldn't switch to it. The Simulator
+    /// has no handset, so only a real iPhone can show where the sound comes from.
+    @Test func leavesTheHandsetAvailable() async {
         await model.join(login)
         let audio = AVAudioSession.sharedInstance()
         #expect(audio.category == .playAndRecord)
         #expect(audio.mode == .voiceChat)
-        #expect(audio.categoryOptions.contains(.defaultToSpeaker))
+        #expect(audio.categoryOptions.contains(.allowBluetoothHFP))
+        #expect(!audio.categoryOptions.contains(.defaultToSpeaker))
     }
 
     @Test func beingDroppedWhileTheCallStartsLeavesNothingRunning() async {

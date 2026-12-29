@@ -195,10 +195,9 @@ extension ServerConnection : SystemCallDelegate {
         // Before the call starts, we configure the audio session for voice chat.
         // TODO: more options?
         let session = AVAudioSession.sharedInstance()
-        // TODO: `.defaultToSpeaker` seems to leave the call screen's speaker button stuck on, but
-        // it's the only way we've found to reliably start on the speaker.
+        // Not `.defaultToSpeaker`: it replaces the handset, so the call screen couldn't switch to it.
         // `.voiceChat` should already allow Bluetooth, but AirPods only worked once we asked for it.
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
+        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP])
     }
 
     func callAudioStarted(session: AVAudioSession) {
@@ -207,7 +206,19 @@ extension ServerConnection : SystemCallDelegate {
         // The audio also starts again after a phone call, but we only joined once.
         if !hasPlayedOurJoin {
             hasPlayedOurJoin = true
+            startOnSpeaker(session)
             play(.join)
+        }
+    }
+
+    /// Calls start on the handset if there are no headphones, so this switches to the speaker. Only once,
+    /// or we'd undo what was picked on the call screen.
+    private func startOnSpeaker(_ session: AVAudioSession) {
+        guard session.currentRoute.outputs.contains(where: { $0.portType == .builtInReceiver }) else { return }
+        do {
+            try session.overrideOutputAudioPort(.speaker)
+        } catch {
+            Self.logger.error("Couldn't switch to the speaker: \(error, privacy: .public)")
         }
     }
 
@@ -304,6 +315,7 @@ final class VoicePlayer: Player {
 
     // Observer for AVAudioEngineConfigurationChange.
     private var observer: (any NSObjectProtocol)?
+    private var routeObserver: (any NSObjectProtocol)?
 
     /// These are called on background threads.
     ///
@@ -337,6 +349,14 @@ final class VoicePlayer: Player {
         ) { [onOutputChange] _ in
             onOutputChange()
         }
+        // The speaker has switched itself off before, so log what iOS says about each change.
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+        ) { change in
+            let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue)
+            let reason = change.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0 // 0 is "unknown"
+            Self.logger.notice("Playing from \(outputs, privacy: .public), RouteChangeReason \(reason)")
+        }
 
         // Enqueue 40ms of audio
         // TODO: can we reduce this latency?
@@ -351,6 +371,8 @@ final class VoicePlayer: Player {
     func stop() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
 
         queue.sync {
             isStopped = true
