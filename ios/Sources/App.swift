@@ -35,10 +35,12 @@ struct RootView: View {
                     users: connection.users,
                     channels: connection.channels,
                     messages: connection.messages,
+                    hasUnreadMessages: connection.hasUnreadMessages,
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
                     onSendMessage: connection.sendMessage,
                     onSendImage: connection.sendImage,
+                    onReadMessages: connection.markMessagesRead,
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
@@ -311,12 +313,14 @@ struct ConversationView: View {
     var users: [User]
     var channels: [Channel]
     var messages: [Message]
+    var hasUnreadMessages: Bool
 
     var isMuted: Bool
     var isDeafened: Bool
 
     var onSendMessage: (String) throws -> Void
     var onSendImage: (Data) async throws -> Void
+    var onReadMessages: () -> Void
     var onDisconnect: () -> Void
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
@@ -338,10 +342,18 @@ struct ConversationView: View {
                         NavigationLink {
                             ChatView(
                                 channelName: currentChannel.name, messages: messages,
-                                onSend: onSendMessage, onSendImage: onSendImage)
+                                onSend: onSendMessage, onSendImage: onSendImage, onRead: onReadMessages)
                         } label: {
-                            Label("Chat", systemImage: "bubble.left.and.bubble.right")
+                            // Not a Label, as toolbars only draw its icon, without the overlay.
+                            Image(systemName: "bubble.left.and.bubble.right")
+                                .overlay(alignment: .topTrailing) {
+                                    if hasUnreadMessages {
+                                        Circle().fill(.red).frame(width: 9, height: 9).offset(x: 3, y: -3)
+                                    }
+                                }
                         }
+                        .accessibilityLabel("Chat")
+                        .accessibilityValue(hasUnreadMessages ? "Unread messages" : "")
                     }
                 }
 
@@ -378,5 +390,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, messages: [], isMuted: false, isDeafened: false, onSendMessage: { _ in }, onSendImage: { _ in }, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, messages: [], hasUnreadMessages: true, isMuted: false, isDeafened: false, onSendMessage: { _ in }, onSendImage: { _ in }, onReadMessages: {}, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }

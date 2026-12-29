@@ -6,7 +6,10 @@ struct ChatView: View {
     var messages: [Message]
     var onSend: (String) throws -> Void
     var onSendImage: (Data) async throws -> Void
+    /// Called whenever the newest messages are on screen.
+    var onRead: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     /// The position of the message at the bottom of the screen, which scrolling changes. Set it to scroll.
     @State private var lowestMessage: Int?
     @State private var draft = ""
@@ -19,6 +22,10 @@ struct ChatView: View {
             composer
         }
         .onChange(of: draft) { sendError = nil }
+        // The call keeps us running with the screen off, when nobody is reading.
+        .onChange(of: scenePhase == .active ? messages.count : nil, initial: true) { _, seen in
+            if seen != nil { onRead() }
+        }
         .navigationTitle(channelName)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -267,7 +274,7 @@ actor ImageDecoder {
 #if DEBUG
 #Preview("Chat") {
     NavigationStack {
-        ChatView(channelName: "Games", messages: Message.mocks, onSend: { _ in }, onSendImage: { _ in })
+        ChatView(channelName: "Games", messages: Message.mocks, onSend: { _ in }, onSendImage: { _ in }, onRead: {})
     }
 }
 
@@ -275,7 +282,7 @@ actor ImageDecoder {
     NavigationStack {
         ChatView(channelName: "Games", messages: [], onSend: { _ in
             throw SessionError.Failed(reason: "This message is too long to send")
-        }, onSendImage: { _ in })
+        }, onSendImage: { _ in }, onRead: {})
     }
 }
 #endif
