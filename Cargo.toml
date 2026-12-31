@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src-tauri", "crates/*", "contrib/text-message-tester", "contrib/image-resize-estimator"]
+members = ["src-tauri", "crates/*", "contrib/text-message-tester", "contrib/image-resize-estimator", "contrib/latency-meter"]
 
 [workspace.dependencies]
 mumbo-sdk = { git = "https://github.com/citelao/mumbo-sdk", branch = "main" }
