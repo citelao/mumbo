@@ -1,4 +1,8 @@
-use std::{collections::HashMap, io::Error};
+use std::{
+    collections::HashMap,
+    io::Error,
+    time::{Duration, Instant},
+};
 
 use tokio::sync::watch;
 
@@ -34,13 +38,77 @@ impl neteq::codec::AudioDecoder for OpusDecoder {
     }
 }
 
+/// Works out when each of a talker's packets was said, as the RTP-style timestamp
+/// NetEq wants: a count of samples. Nothing is sent during silence, so without
+/// this NetEq would think the next packet was late by however long that lasted.
+#[derive(Default)]
+struct PacketClock {
+    last: Option<LastPacket>,
+}
+
+struct LastPacket {
+    frame_number: u64,
+    timestamp: u32,
+    arrived: Instant,
+}
+
+impl PacketClock {
+    /// Mumble numbers every 10 ms, whatever the packet size.
+    const FRAME_MS: u64 = 10;
+    const FRAME_SAMPLES: u32 = OUTPUT_SAMPLE_RATE / 100;
+
+    /// Leaves room for packets that should have arrived before the first one.
+    const FIRST_TIMESTAMP: u32 = OUTPUT_SAMPLE_RATE;
+
+    /// Frame numbers can disagree with our clock by this much, as packets can be
+    /// late or out of order. Any more, and the client restarted its count.
+    const MAX_JITTER: Duration = Duration::from_secs(1);
+
+    /// NetEq's arithmetic overflows if timestamps jump by 89 s.
+    const MAX_PAUSE: Duration = Duration::from_secs(60);
+
+    /// Whether they've been quiet for too long to carry on from the last packet.
+    fn is_stale(&self, now: Instant) -> bool {
+        self.last
+            .as_ref()
+            .is_some_and(|last| now - last.arrived > Self::MAX_PAUSE)
+    }
+
+    fn timestamp(&mut self, frame_number: u64, now: Instant) -> u32 {
+        let frames = |duration: Duration| duration.as_millis() as u64 / Self::FRAME_MS;
+        let samples = |frames: u64| frames as u32 * Self::FRAME_SAMPLES;
+
+        let timestamp = match &self.last {
+            None => Self::FIRST_TIMESTAMP,
+            Some(last) => {
+                let elapsed = now - last.arrived;
+                let ahead = frame_number.wrapping_sub(last.frame_number);
+                let behind = last.frame_number.wrapping_sub(frame_number);
+                if ahead <= frames(elapsed + Self::MAX_JITTER) {
+                    last.timestamp.wrapping_add(samples(ahead))
+                } else if elapsed < Self::MAX_JITTER && behind <= frames(Self::MAX_JITTER) {
+                    last.timestamp.wrapping_sub(samples(behind))
+                } else {
+                    // Mumble's own client restarts its count after 5 s of silence.
+                    last.timestamp.wrapping_add(samples(frames(elapsed)))
+                }
+            }
+        };
+        self.last = Some(LastPacket {
+            frame_number,
+            timestamp,
+            arrived: now,
+        });
+        timestamp
+    }
+}
+
 /// One remote talker: a jitter buffer that decodes their Opus packets.
 struct Speaker {
     neteq: neteq::NetEq,
-    // Over the TCP tunnel packets arrive complete and in order, so a running
-    // count is an exact sequence/timestamp. UDP will need Mumble's frame_number.
+    clock: PacketClock,
+    /// Only tells packets apart; NetEq orders them by timestamp.
     next_sequence: u16,
-    next_timestamp: u32,
 
     /// Volume adjustment in decibels. 0db is no change. Negative is quieter.
     volume_adjust_db: f32,
@@ -48,12 +116,21 @@ struct Speaker {
 
 impl Speaker {
     fn new() -> Result<Self, Error> {
+        Ok(Self {
+            neteq: Self::new_neteq()?,
+            clock: PacketClock::default(),
+            next_sequence: 0,
+            volume_adjust_db: 0.0,
+        })
+    }
+
+    fn new_neteq() -> Result<neteq::NetEq, Error> {
         let mut neteq = neteq::NetEq::new(neteq::NetEqConfig {
             sample_rate: OUTPUT_SAMPLE_RATE,
             channels: 1,
-            // Otherwise NetEq aims to buffer up to 2 s: until it has measured a
-            // new speaker for 500 ms, and for a while after their network stalls.
-            // The cost is gaps when packets are often more than this late.
+            // Otherwise NetEq aims to buffer 2 s until it has measured a new
+            // speaker for 500 ms, so their first phrase is late. The cost is gaps
+            // when packets are often more than this late.
             max_delay_ms: 100,
             ..Default::default()
         })
@@ -61,35 +138,36 @@ impl Speaker {
         let decoder =
             opus::Decoder::new(OUTPUT_SAMPLE_RATE, opus::Channels::Mono).map_err(Error::other)?;
         neteq.register_decoder(OPUS_PAYLOAD_TYPE, Box::new(OpusDecoder(decoder)));
-        Ok(Self {
-            neteq,
-            next_sequence: 0,
-            next_timestamp: 0,
-            volume_adjust_db: 0.0,
-        })
+        Ok(neteq)
     }
 
-    fn insert_packet(&mut self, session: u32, opus_data: &[u8]) -> Result<(), Error> {
+    fn insert_packet(&mut self, packet: &mumbo_sdk::raw_udp::Audio) -> Result<(), Error> {
+        let opus_data = &packet.opus_data;
         let samples =
             opus::packet::get_nb_samples(opus_data, OUTPUT_SAMPLE_RATE).map_err(Error::other)?;
+        let now = Instant::now();
+        if self.clock.is_stale(now) {
+            // What NetEq learned about their network is out of date anyway.
+            self.neteq = Self::new_neteq()?;
+            self.clock = PacketClock::default();
+        }
         let header = neteq::RtpHeader::new(
             self.next_sequence,
-            self.next_timestamp,
-            session,
+            self.clock.timestamp(packet.frame_number, now),
+            packet.sender_session,
             OPUS_PAYLOAD_TYPE,
             false,
         );
         let duration_ms = (samples * 1000 / OUTPUT_SAMPLE_RATE as usize) as u32;
         let packet = neteq::AudioPacket::new(
             header,
-            opus_data.to_vec(),
+            opus_data.clone(),
             OUTPUT_SAMPLE_RATE,
             1,
             duration_ms,
         );
         self.neteq.insert_packet(packet).map_err(Error::other)?;
         self.next_sequence = self.next_sequence.wrapping_add(1);
-        self.next_timestamp = self.next_timestamp.wrapping_add(samples as u32);
         Ok(())
     }
 
@@ -154,7 +232,7 @@ impl Mixer {
                 Ok(packet) => {
                     let sender = packet.sender_session;
                     let speaker = Self::get_or_create_speaker(&mut self.speakers, sender)?;
-                    if let Err(e) = speaker.insert_packet(sender, &packet.opus_data) {
+                    if let Err(e) = speaker.insert_packet(&packet) {
                         log::warn!("Dropping audio from session {sender}: {e}");
                     }
                 }
@@ -216,8 +294,9 @@ fn soft_clip(sample: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would.
-    fn tone_packets(frequency: f32, amplitude: f32, packets: usize) -> Vec<Vec<u8>> {
+    /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would. Each
+    /// comes with its frame number.
+    fn tone_packets(frequency: f32, amplitude: f32, packets: usize) -> Vec<(u64, Vec<u8>)> {
         const PACKET_SAMPLES: usize = 960;
         let mut encoder = opus::Encoder::new(
             OUTPUT_SAMPLE_RATE,
@@ -235,7 +314,7 @@ mod tests {
                     .collect();
                 let mut encoded = [0u8; 4000];
                 let len = encoder.encode_float(&pcm, &mut encoded).unwrap();
-                encoded[..len].to_vec()
+                (packet as u64 * 2, encoded[..len].to_vec())
             })
             .collect()
     }
@@ -247,9 +326,10 @@ mod tests {
             .sum()
     }
 
-    fn audio_packet(session: u32, opus_data: Vec<u8>) -> mumbo_sdk::raw_udp::Audio {
+    fn audio_packet(session: u32, frame_number: u64, opus_data: Vec<u8>) -> mumbo_sdk::raw_udp::Audio {
         mumbo_sdk::raw_udp::Audio {
             sender_session: session,
+            frame_number,
             opus_data,
             ..Default::default()
         }
@@ -280,11 +360,11 @@ mod tests {
     #[test]
     fn speaker_audio_comes_out_of_the_mix() {
         let mut speakers = HashMap::from([(7, Speaker::new().unwrap())]);
-        for packet in tone_packets(440.0, 0.5, 25) {
+        for (frame, opus_data) in tone_packets(440.0, 0.5, 25) {
             speakers
                 .get_mut(&7)
                 .unwrap()
-                .insert_packet(7, &packet)
+                .insert_packet(&audio_packet(7, frame, opus_data))
                 .unwrap();
         }
 
@@ -304,16 +384,16 @@ mod tests {
         // Quiet enough that the sum stays below soft_clip's threshold.
         let alice = tone_packets(440.0, 0.25, 25);
         let bob = tone_packets(1000.0, 0.25, 25);
-        for (alice_packet, bob_packet) in alice.iter().zip(&bob) {
+        for ((frame, alice), (_, bob)) in alice.into_iter().zip(bob) {
             speakers
                 .get_mut(&1)
                 .unwrap()
-                .insert_packet(1, alice_packet)
+                .insert_packet(&audio_packet(1, frame, alice))
                 .unwrap();
             speakers
                 .get_mut(&2)
                 .unwrap()
-                .insert_packet(2, bob_packet)
+                .insert_packet(&audio_packet(2, frame, bob))
                 .unwrap();
         }
 
@@ -343,8 +423,8 @@ mod tests {
     fn mixer_plays_the_packets_it_receives() {
         let (sender, receiver) = tokio::sync::mpsc::channel(64);
         let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
-        for packet in tone_packets(440.0, 0.5, 25) {
-            sender.try_send(audio_packet(7, packet)).unwrap();
+        for (frame, opus_data) in tone_packets(440.0, 0.5, 25) {
+            sender.try_send(audio_packet(7, frame, opus_data)).unwrap();
         }
 
         let total: f32 = (0..50)
@@ -365,8 +445,8 @@ mod tests {
                     volumes.insert(7, volume_db);
                 });
             }
-            for packet in tone_packets(440.0, 0.5, 25) {
-                sender.try_send(audio_packet(7, packet)).unwrap();
+            for (frame, opus_data) in tone_packets(440.0, 0.5, 25) {
+                sender.try_send(audio_packet(7, frame, opus_data)).unwrap();
             }
             (0..50)
                 .map(|_| energy(&mixer.next_frame().unwrap().expect("still connected")))
@@ -381,11 +461,11 @@ mod tests {
 
     #[test]
     fn mixer_plays_at_full_volume_once_an_adjustment_is_removed() {
-        let tone_energy = |mixer: &mut Mixer| {
+        let tone_energy = |mixer: &mut Mixer, first_frame: u64| {
             let (sender, receiver) = tokio::sync::mpsc::channel(64);
             mixer.packets = receiver;
-            for packet in tone_packets(440.0, 0.5, 25) {
-                sender.try_send(audio_packet(7, packet)).unwrap();
+            for (frame, opus_data) in tone_packets(440.0, 0.5, 25) {
+                sender.try_send(audio_packet(7, first_frame + frame, opus_data)).unwrap();
             }
             (0..50)
                 .map(|_| energy(&mixer.next_frame().unwrap().expect("still connected")))
@@ -394,13 +474,13 @@ mod tests {
         // Both mixers play a tone before the one measured, so their jitter
         // buffers are equally warmed up.
         let mut unadjusted = Mixer::new(tokio::sync::mpsc::channel(1).1, no_volume_adjustments(), call_already_over());
-        tone_energy(&mut unadjusted);
+        tone_energy(&mut unadjusted, 0);
         let (volumes, volumes_rx) = watch::channel(HashMap::new());
         let mut mixer = Mixer::new(tokio::sync::mpsc::channel(1).1, volumes_rx, call_already_over());
         volumes.send_modify(|volumes| {
             volumes.insert(7, -6.0);
         });
-        tone_energy(&mut mixer);
+        tone_energy(&mut mixer, 0);
 
         // As when session 7 leaves and the server hands the session to someone new.
         volumes.send_modify(|volumes| {
@@ -410,7 +490,7 @@ mod tests {
         // Full volume is a ratio near 1, still at -6 dB near 0.25. NetEq's
         // buffering varies from run to run (CI has seen 1.16), so only check
         // which side of the halfway point it lands.
-        let ratio = tone_energy(&mut mixer) / tone_energy(&mut unadjusted);
+        let ratio = tone_energy(&mut mixer, 50) / tone_energy(&mut unadjusted, 50);
         assert!(ratio > 0.6, "energy ratio was {ratio}");
     }
 
@@ -495,6 +575,7 @@ mod tests {
             opus::Encoder::new(OUTPUT_SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip)
                 .unwrap();
         let mut packet = Vec::new();
+        let mut frame_number = 0;
 
         let latencies = crate::latency::measure::<Error>(
             5,
@@ -505,9 +586,10 @@ mod tests {
                     // Like a client whose voice detection is perfect.
                     if packet.iter().any(|sample| *sample != 0.0) {
                         let opus_data = encoder.encode_vec_float(&packet, 4000).unwrap();
-                        sender.try_send(audio_packet(7, opus_data)).unwrap();
+                        sender.try_send(audio_packet(7, frame_number, opus_data)).unwrap();
                     }
                     packet.clear();
+                    frame_number += frames_per_packet as u64;
                 }
                 Ok(())
             },
@@ -549,5 +631,88 @@ mod tests {
     fn voices_are_prompt_again_after_a_stall() {
         // During the second phrase, which may be garbled as NetEq catches up.
         assert_prompt(Some(crate::latency::Stall { at_ms: 2600, for_ms: 800 }), 2);
+    }
+
+    #[test]
+    fn a_blip_between_phrases_is_not_mistaken_for_a_slow_network() {
+        let mut speaker = Speaker::new().unwrap();
+        let (_, opus_data) = tone_packets(440.0, 0.5, 1).remove(0);
+        // A phrase, a blip and another phrase, as frame numbers.
+        let said = [0..150, 240..267, 357..467];
+
+        let start = Instant::now();
+        for frame in 0..467 {
+            if frame % 2 == 0 && said.iter().any(|said| said.contains(&frame)) {
+                let packet = audio_packet(7, frame, opus_data.clone());
+                speaker.insert_packet(&packet).unwrap();
+            }
+            speaker.neteq.get_audio().unwrap();
+            let next = Duration::from_millis((frame + 1) * 10);
+            std::thread::sleep((start + next).saturating_duration_since(Instant::now()));
+        }
+
+        // It's normally 20 ms, and the 100 ms limit if the pauses look like delays.
+        let delay_ms = speaker.neteq.target_delay_ms();
+        assert!(delay_ms < 80, "NetEq is holding back {delay_ms} ms");
+    }
+
+    /// Timestamps, in ms after the first, of packets given as (frame number, ms
+    /// it arrived).
+    fn timestamps_ms<const N: usize>(packets: [(u64, u64); N]) -> [i64; N] {
+        let mut clock = PacketClock::default();
+        let start = Instant::now();
+        packets.map(|(frame_number, at_ms)| {
+            let timestamp = clock.timestamp(frame_number, start + Duration::from_millis(at_ms));
+            (timestamp as i64 - PacketClock::FIRST_TIMESTAMP as i64) * 1000
+                / OUTPUT_SAMPLE_RATE as i64
+        })
+    }
+
+    #[test]
+    fn packets_are_timed_by_when_they_were_said() {
+        // A pause, then a packet that arrives 300 ms late.
+        assert_eq!(
+            timestamps_ms([(500, 0), (501, 10), (591, 910), (592, 1220)]),
+            [0, 10, 910, 920]
+        );
+    }
+
+    #[test]
+    fn packets_can_arrive_out_of_order() {
+        assert_eq!(
+            timestamps_ms([(500, 0), (499, 1), (502, 20), (501, 21), (503, 30)]),
+            [0, -10, 20, 10, 30]
+        );
+    }
+
+    #[test]
+    fn time_carries_on_when_a_client_restarts_its_count() {
+        assert_eq!(
+            timestamps_ms([(500, 0), (1, 6000), (2, 6010)]),
+            [0, 6000, 6010]
+        );
+        // The new count can be close to the old one, or far ahead of it.
+        assert_eq!(timestamps_ms([(50, 0), (1, 6000)]), [0, 6000]);
+        assert_eq!(timestamps_ms([(1, 0), (1_000_000, 2000)]), [0, 2000]);
+    }
+
+    #[test]
+    fn a_speaker_is_heard_after_a_long_silence() {
+        let mut speaker = Speaker::new().unwrap();
+        let packets = tone_packets(440.0, 0.5, 25);
+        speaker.insert_packet(&audio_packet(7, 0, packets[0].1.clone())).unwrap();
+        // As if that packet came 2 minutes ago.
+        let last = speaker.clock.last.as_mut().unwrap();
+        last.arrived = last.arrived.checked_sub(Duration::from_secs(120)).unwrap();
+
+        for (frame, opus_data) in packets {
+            speaker.insert_packet(&audio_packet(7, 12_000 + frame, opus_data)).unwrap();
+        }
+
+        let mut speakers = HashMap::from([(7, speaker)]);
+        let total: f32 = (0..50)
+            .map(|_| energy(&mix_frame(&mut speakers).unwrap()))
+            .sum();
+        assert!(total > 500.0, "mix was nearly silent: energy {total}");
     }
 }
