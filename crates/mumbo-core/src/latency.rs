@@ -72,7 +72,9 @@ pub fn find_marker(recording: &[f32], window_ms: std::ops::Range<usize>) -> Opti
     let start = (window_ms.start * SAMPLES_PER_MS).min(recording.len());
     let end = ((window_ms.end + MARKER_MS) * SAMPLES_PER_MS).min(recording.len());
     let sound: Vec<f32> = recording[start..end]
-        .chunks_exact(STEP)
+        .as_chunks::<STEP>()
+        .0
+        .iter()
         .map(|chunk| chunk.iter().sum::<f32>() / STEP as f32)
         .collect();
     let marker = marker(SAMPLE_RATE / STEP);
