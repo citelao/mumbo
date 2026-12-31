@@ -22,4 +22,5 @@ tokio = { version = "1", features = ["rt", "sync", "time"] }
 uniffi = { version = "0.33", features = ["tokio"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "net"] }
+mumbo-core = { path = "../mumbo-core", features = ["testing"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }

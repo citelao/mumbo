@@ -380,6 +380,10 @@ mod tests {
         );
     }
 
+    /// Held by each test that talks on the dev server: everyone is in the same
+    /// channel, so tests running at once would hear each other.
+    static DEV_SERVER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     struct IgnoreEvents;
     impl SessionListener for IgnoreEvents {
         fn changed(&self) {}
@@ -481,6 +485,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
     async fn others_hear_us_unless_we_are_muted() {
+        let _turn = DEV_SERVER.lock().await;
         let connect = |role: &str| {
             Session::connect(
                 "localhost".to_string(),
@@ -498,6 +503,67 @@ mod tests {
         talker.set_self_mute(false).unwrap();
         let loudest = loudest_heard(&talker, &listener).await;
         assert!(loudest > 2000, "peaked at {loudest}");
+    }
+
+    /// How late one client hears each of 5 phrases from another, in ms, or
+    /// `None` if never. Covers everything except the phones' own audio: voice
+    /// detection, Opus, the server, NetEq and mixing. `stall` holds back what the
+    /// talker sends.
+    async fn latencies(test: &str, stall: Option<mumbo_core::latency::Stall>) -> Vec<Option<f32>> {
+        let _turn = DEV_SERVER.lock().await;
+        let connect = |role: &str| {
+            Session::connect(
+                "localhost".to_string(),
+                Some(64738),
+                Some("test".to_string()),
+                format!("mumbo-ffi-{test}-{role}-{}", std::process::id()),
+                Arc::new(IgnoreEvents),
+            )
+        };
+        let listener = connect("listener").await.expect("connecting the listener");
+        let talker = connect("talker").await.expect("connecting the talker");
+        talker.set_self_mute(false).unwrap();
+
+        let latencies = tokio::task::block_in_place(|| {
+            mumbo_core::latency::measure(
+                5,
+                stall,
+                |frame| talker.send_audio(frame.to_vec()),
+                || Ok(listener.next_audio()?.expect("still connected")),
+            )
+        })
+        .unwrap();
+        println!("{test}: {latencies:.0?} ms late");
+        latencies
+    }
+
+    /// Generous, but far less than people would notice as lag.
+    const MAX_LATENCY_MS: f32 = 250.0;
+
+    fn is_prompt(latency: &Option<f32>) -> bool {
+        latency.is_some_and(|ms| ms < MAX_LATENCY_MS)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn others_hear_us_promptly_once_a_call_is_going() {
+        let latencies = latencies("latency", None).await;
+        assert!(latencies[1..].iter().all(is_prompt), "{latencies:.0?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn others_hear_our_first_phrase_promptly() {
+        let latencies = latencies("first", None).await;
+        assert!(is_prompt(&latencies[0]), "{latencies:.0?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738"]
+    async fn others_hear_us_promptly_again_after_a_stall() {
+        let stall = mumbo_core::latency::Stall { at_ms: 2600, for_ms: 800 };
+        let latencies = latencies("stall", Some(stall)).await;
+        assert!(latencies[2..].iter().all(is_prompt), "{latencies:.0?}");
     }
 
     #[test]
