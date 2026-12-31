@@ -51,6 +51,10 @@ impl Speaker {
         let mut neteq = neteq::NetEq::new(neteq::NetEqConfig {
             sample_rate: OUTPUT_SAMPLE_RATE,
             channels: 1,
+            // Otherwise NetEq aims to buffer up to 2 s: until it has measured a
+            // new speaker for 500 ms, and for a while after their network stalls.
+            // The cost is gaps when packets are often more than this late.
+            max_delay_ms: 100,
             ..Default::default()
         })
         .map_err(Error::other)?;
@@ -479,5 +483,71 @@ mod tests {
                 pair[1]
             );
         }
+    }
+
+    /// How late a mixer plays each of 5 phrases, in ms, or `None` if never. The
+    /// network is perfect except for `stall`. Packets are `frames_per_packet` ×
+    /// 10 ms: we send 10 ms ones, and other clients may send longer ones.
+    fn latencies(frames_per_packet: usize, stall: Option<crate::latency::Stall>) -> Vec<Option<f32>> {
+        let (sender, receiver) = tokio::sync::mpsc::channel(512);
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
+        let mut encoder =
+            opus::Encoder::new(OUTPUT_SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip)
+                .unwrap();
+        let mut packet = Vec::new();
+
+        let latencies = crate::latency::measure::<Error>(
+            5,
+            stall,
+            |frame| {
+                packet.extend_from_slice(frame);
+                if packet.len() == frames_per_packet * MIX_FRAME_SAMPLES {
+                    // Like a client whose voice detection is perfect.
+                    if packet.iter().any(|sample| *sample != 0.0) {
+                        let opus_data = encoder.encode_vec_float(&packet, 4000).unwrap();
+                        sender.try_send(audio_packet(7, opus_data)).unwrap();
+                    }
+                    packet.clear();
+                }
+                Ok(())
+            },
+            || Ok(mixer.next_frame()?.expect("still connected").to_vec()),
+        )
+        .unwrap();
+        println!("{frames_per_packet}0 ms packets, {stall:?}: {latencies:.0?} ms late");
+        latencies
+    }
+
+    /// Checks the phrases from `skip` on, for 10 ms and 20 ms packets.
+    fn assert_prompt(stall: Option<crate::latency::Stall>, skip: usize) {
+        // Generous, as CI machines can be slow. It's normally under 150 ms.
+        const MAX_LATENCY_MS: f32 = 200.0;
+        std::thread::scope(|scope| {
+            for frames_per_packet in [1, 2] {
+                scope.spawn(move || {
+                    let latencies = latencies(frames_per_packet, stall);
+                    assert!(
+                        latencies[skip..].iter().all(|ms| ms.is_some_and(|ms| ms < MAX_LATENCY_MS)),
+                        "{frames_per_packet}0 ms packets: {latencies:.0?}"
+                    );
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn voices_are_heard_promptly_once_a_call_is_going() {
+        assert_prompt(None, 1);
+    }
+
+    #[test]
+    fn the_first_phrase_is_heard_promptly() {
+        assert_prompt(None, 0);
+    }
+
+    #[test]
+    fn voices_are_prompt_again_after_a_stall() {
+        // During the second phrase, which may be garbled as NetEq catches up.
+        assert_prompt(Some(crate::latency::Stall { at_ms: 2600, for_ms: 800 }), 2);
     }
 }

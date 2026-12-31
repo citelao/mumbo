@@ -6,6 +6,10 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/citelao/mumbo"
 
+[features]
+# Measures latency; only for tests and contrib/latency-meter.
+testing = []
+
 [dependencies]
 log = "0.4.34"
 mumbo-sdk.workspace = true
