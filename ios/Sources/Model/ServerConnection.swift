@@ -197,8 +197,9 @@ extension ServerConnection : SystemCallDelegate {
         let session = AVAudioSession.sharedInstance()
         // TODO: `.defaultToSpeaker` seems to leave the call screen's speaker button stuck on, but
         // it's the only way we've found to reliably start on the speaker.
-        // `.voiceChat` should already allow Bluetooth, but AirPods only worked once we asked for it.
-        try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
+        // Other apps use `.videoChat` on the speaker and `.voiceChat` on the earpiece. We heard a bit less echo with it.
+        // Both should already allow Bluetooth, but with `.voiceChat`, AirPods only worked once we asked for it.
+        try session.setCategory(.playAndRecord, mode: .videoChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
     }
 
     func callAudioStarted(session: AVAudioSession) {

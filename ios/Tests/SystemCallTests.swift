@@ -121,7 +121,7 @@ struct SystemCallTests {
         await model.join(login)
         let audio = AVAudioSession.sharedInstance()
         #expect(audio.category == .playAndRecord)
-        #expect(audio.mode == .voiceChat)
+        #expect(audio.mode == .videoChat)
         #expect(audio.categoryOptions.contains(.defaultToSpeaker))
     }
 
