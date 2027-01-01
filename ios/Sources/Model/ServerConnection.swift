@@ -43,6 +43,12 @@ final class ServerConnection {
     private(set) var users: [User] = []
     private(set) var channels: [Channel] = []
     private(set) var messages: [Message] = []
+    private var readMessageCount = 0
+
+    /// Only counts what other people said, or the welcome message would always be unread.
+    var hasUnreadMessages: Bool {
+        messages.dropFirst(readMessageCount).contains { $0.sender.isSomeoneElse }
+    }
 
     /// What we asked for; the server may not have confirmed it yet.
     private(set) var isSelfMuted: Bool = false
@@ -118,6 +124,10 @@ final class ServerConnection {
             Self.logger.error("Couldn't change deafen: \(error, privacy: .public)")
         }
         refresh()
+    }
+
+    func markMessagesRead() {
+        readMessageCount = messages.count
     }
 
     /// Leaves the server right away, then plays a sound and ends the call. Wait for the result before

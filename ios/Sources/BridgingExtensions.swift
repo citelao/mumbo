@@ -44,6 +44,14 @@ extension Sender {
         if case .user(let user) = self { user } else { nil }
     }
 
+    var isSomeoneElse: Bool {
+        switch self {
+        case .server: false
+        case .user(let user): !user.isMe
+        case .unknown: true // we'd know ourselves
+        }
+    }
+
     var displayName: String {
         switch self {
         case .server: "Server"

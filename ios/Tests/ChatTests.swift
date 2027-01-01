@@ -50,6 +50,20 @@ struct ChatTests {
         await model.join(login)
         #expect(model.connection?.messages.count == 1)
     }
+
+    @Test func onlyOtherPeoplesNewMessagesAreUnread() async {
+        server.session.fakeMessages = [message("Welcome!", from: .server)]
+        await model.join(login)
+        await receive(message("hi", from: me))
+        #expect(model.connection?.hasUnreadMessages == false)
+
+        await receive(message("hello"))
+        await receive(message("hi again", from: me))
+        #expect(model.connection?.hasUnreadMessages == true)
+
+        model.connection?.markMessagesRead()
+        #expect(model.connection?.hasUnreadMessages == false)
+    }
 }
 
 struct SenderTests {
@@ -99,6 +113,7 @@ struct TextSpanTests {
     }
 }
 
+let me = Sender.user(user: user(1, isMe: true))
 let frend = Sender.user(user: user(2))
 
 func message(_ text: String, from sender: Sender = frend, to audience: Audience = .channel) -> Message {

@@ -2,9 +2,19 @@ import SwiftUI
 
 struct ChatView: View {
     var messages: [Message]
+    /// Called whenever the newest messages are on screen.
+    var onRead: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    /// The position of the message at the bottom of the screen, which scrolling changes. Set it to scroll.
+    @State private var lowestMessage: Int?
 
     var body: some View {
         messageList
+            // The call keeps us running with the screen off, when nobody is reading.
+            .onChange(of: scenePhase == .active ? messages.count : nil, initial: true) { _, seen in
+                if seen != nil { onRead() }
+            }
             .navigationTitle("Chat")
             .navigationBarTitleDisplayMode(.inline)
     }
@@ -15,11 +25,26 @@ struct ChatView: View {
                 // Messages are only ever added, so their positions identify them.
                 ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
                     MessageRow(message: message, showsHeader: startsGroup(at: index))
-                        .padding(.horizontal)
+                        .padding(.horizontal) // not outside the stack, or scrolling to a message hides it
                 }
             }
+            .scrollTargetLayout()
         }
         .defaultScrollAnchor(.bottom)
+        .scrollPosition(id: $lowestMessage, anchor: .bottom)
+        // defaultScrollAnchor goes by a guess at how tall the messages are, so it can stop short of the
+        // last one. That can still set `lowestMessage` to the last one, and then setting it again would
+        // do nothing, so clear it first.
+        .task {
+            lowestMessage = nil
+            await Task.yield()
+            lowestMessage = messages.indices.last
+        }
+        .onChange(of: messages.count) { oldCount, _ in
+            // Follow new messages, unless we've scrolled up to read old ones.
+            let wasAtBottom = lowestMessage == nil || lowestMessage == oldCount - 1
+            if wasAtBottom { lowestMessage = messages.indices.last }
+        }
         .overlay {
             if messages.isEmpty {
                 ContentUnavailableView("No Messages", systemImage: "bubble.left.and.bubble.right")
@@ -102,13 +127,13 @@ struct ImagePlaceholder: View {
 #if DEBUG
 #Preview("Chat") {
     NavigationStack {
-        ChatView(messages: Message.mocks)
+        ChatView(messages: Message.mocks, onRead: {})
     }
 }
 
 #Preview("Empty chat") {
     NavigationStack {
-        ChatView(messages: [])
+        ChatView(messages: [], onRead: {})
     }
 }
 #endif
