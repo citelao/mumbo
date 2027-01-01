@@ -19,6 +19,9 @@ targets:
       - Generated
       # shared with the Tauri app
       - ../assets/macos_icon.icon
+      - ../assets/rounded_icon.png
+      - ../assets/mumble_icon.png
+      - ../assets/mumble_license.txt
       - ../assets/sound_join.mp3
       - ../assets/sound_leave.mp3
     preBuildScripts:
@@ -30,15 +33,31 @@ targets:
     info:
       path: Sources/Info.plist
       properties:
+        # Passed in by the TestFlight workflow; see MARKETING_VERSION below.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        # iPad apps share the screen with others, so Apple wants every orientation.
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         UIBackgroundModes:
           - audio
           - voip
+        # We use standard encryption, but not the copy built into iOS. Apple only wants
+        # documents for that if we distribute in France, which we don't.
+        # TODO: before distributing in France, get a French encryption declaration and revisit this.
+        # https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: mumbo connects to Mumble servers on your network.
         NSMicrophoneUsageDescription: mumbo sends your voice to the people in your channel.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.citelao.mumbo
+        MARKETING_VERSION: 0.1.0 # change by hand, like the desktop app's
+        CURRENT_PROJECT_VERSION: 1 # the TestFlight workflow sets the real one
         ASSETCATALOG_COMPILER_APPICON_NAME: macos_icon
         SWIFT_VERSION: 5.0
         CODE_SIGN_STYLE: Automatic

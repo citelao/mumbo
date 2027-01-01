@@ -1,3 +1,7 @@
 Generated/
 Mumbo.xcodeproj/
 Sources/Info.plist
+/build/
+
+# From `npm run ios:screenshots`
+/screenshots/

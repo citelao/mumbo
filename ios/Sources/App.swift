@@ -6,7 +6,11 @@ struct MumboApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: model)
+            if let screenshot = Screenshot.requested {
+                screenshot
+            } else {
+                RootView(model: model)
+            }
         }
     }
 }
@@ -27,6 +31,8 @@ extension KnownServer {
 struct RootView: View {
     @Bindable var model: ServerModel
 
+    @State private var publicServerList = PublicServerList()
+
     var body: some View {
         Group {
             if let connection = model.connection, connection.endReason == nil {
@@ -45,7 +51,7 @@ struct RootView: View {
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
             } else {
-                MainMenu(model: model)
+                MainMenu(model: model, publicServers: publicServerList)
             }
         }
         .alert("Disconnected", isPresented: $model.wasDropped, presenting: model.connection?.endReason) { _ in
@@ -57,62 +63,142 @@ struct RootView: View {
 }
 
 struct MainMenu: View {
+    /// `Image("rounded_icon")` only looks in asset catalogs, but we share this file with the Tauri app.
+    static let icon = UIImage(named: "rounded_icon")!
+
     var model: ServerModel
+    @State var statuses = ServerStatuses()
+    /// `nil` hides them.
+    var publicServers: PublicServerList?
     /// One that didn't work, to fix in the form.
     @State private var loginToFix: ServerLogin?
-    @State private var statuses = ServerStatuses()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack {
-            Text("mumbo")
-                .font(.largeTitle)
-            Text(hello(name: "SwiftUI"))
-
-            Spacer()
-
-            List {
-                ForEach(model.recentServers.servers) { server in
-                    Button {
-                        Task { await connect(to: server) }
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text("\(server.username) @ \(Text(server.location).bold())")
-                                Text(statuses[server].summary)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if isConnecting(to: server) { ProgressView() }
-                        }
-                    }
-                    .tint(.primary) // or the text would be blue
-                    .accessibilityLabel("\(server.username) at \(server.location)")
-                    .accessibilityValue(isConnecting(to: server) ? "Connecting" : statuses[server].spokenSummary)
-                    .disabled(model.state.connectingTo != nil)
+            Group {
+                if model.recentServers.servers.isEmpty {
+                    welcome
+                } else {
+                    recentServers
                 }
-                .onDelete { offsets in
-                    for server in offsets.map({ model.recentServers.servers[$0] }) {
-                        model.recentServers.forget(server)
-                    }
-                }
-            }
-            // Restarts when we come back to the app, or the numbers would be old.
-            .task(id: scenePhase) {
-                guard scenePhase == .active else { return }
-                await statuses.keepUpdating { model.recentServers.servers }
             }
             .navigationDestination(item: $loginToFix) { login in
                 AddServerView(model: model, login: login)
             }
+        }
+    }
 
-            // Join a server
-            NavigationLink("Join Server") {
-                AddServerView(model: model)
-                    .onAppear { model.dismissFailure() } // it's about another attempt
+    /// Before you've joined any servers.
+    private var welcome: some View {
+        VStack(spacing: 20) {
+            iconAndName(iconSize: 112)
+            joinLink("Join server")
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            publicServersLink
+            helpLink
+        }
+    }
+
+    private var recentServers: some View {
+        List {
+            Section {} header: {
+                iconAndName(iconSize: 80)
+                    .frame(maxWidth: .infinity)
+            }
+            Section("Recent servers") {
+                ForEach(model.recentServers.servers, content: row)
+                    .onDelete { offsets in
+                        for server in offsets.map({ model.recentServers.servers[$0] }) {
+                            model.recentServers.forget(server)
+                        }
+                    }
+            }
+            Section {
+                joinLink("Join new server")
+                publicServersLink
+            }
+            Section {
+                helpLink
+            }
+        }
+        .navigationTitle("mumbo") // for the back button's menu
+        .toolbar(.hidden, for: .navigationBar) // or the name would show twice
+        // Restarts when we come back to the app, or the numbers would be old.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await statuses.keepUpdating { model.recentServers.servers }
+        }
+    }
+
+    private func iconAndName(iconSize: CGFloat) -> some View {
+        VStack {
+            Image(uiImage: MainMenu.icon)
+                .resizable()
+                .scaledToFit()
+                .frame(width: iconSize)
+                .accessibilityHidden(true) // the name is right below it
+            Text("mumbo")
+                .font(.largeTitle.bold())
+                .foregroundStyle(Color.primary) // a list's headers are gray
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func row(for server: KnownServer) -> some View {
+        Button {
+            Task { await connect(to: server) }
+        } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text("\(server.username) @ \(Text(server.location).bold())")
+                    Text(statuses[server].summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if isConnecting(to: server) {
+                    ProgressView()
+                } else {
+                    Image(systemName: "chevron.right") // a button doesn't get one, unlike a NavigationLink
+                        .font(.footnote.bold())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .tint(.primary) // or the text would be blue
+        .accessibilityLabel("\(server.username) at \(server.location)")
+        .accessibilityValue(isConnecting(to: server) ? "Connecting" : statuses[server].spokenSummary)
+        .disabled(model.state.connectingTo != nil)
+    }
+
+    private func joinLink(_ title: String) -> some View {
+        NavigationLink {
+            AddServerView(model: model)
+                .onAppear { model.dismissFailure() } // it's about another attempt
+        } label: {
+            Label(title, systemImage: "plus")
+        }
+        .disabled(model.state.connectingTo != nil)
+    }
+
+    @ViewBuilder private var publicServersLink: some View {
+        if let publicServers {
+            NavigationLink {
+                PublicServersView(model: model, list: publicServers)
+            } label: {
+                Label("Browse public servers", systemImage: "globe")
             }
             .disabled(model.state.connectingTo != nil)
+        }
+    }
+
+    private var helpLink: some View {
+        NavigationLink {
+            HelpView()
+        } label: {
+            Label("What is mumbo?", systemImage: "questionmark.circle")
         }
     }
 
@@ -377,16 +463,16 @@ struct ConversationView: View {
     }
 }
 
-#Preview("Main Menu") {
-    MainMenu(model: ServerModel(recentServers: RecentServers()) { _, _ in
-        throw SessionError.Failed(reason: "Not implemented")
-    })
+#Preview("Main Menu, No Servers") {
+    MainMenu(model: .mock(recentServers: []))
+}
+
+#Preview("Main Menu, Recent Servers") {
+    MainMenu(model: .mock(recentServers: KnownServer.mocks), statuses: .mock)
 }
 
 #Preview("Add Server") {
-    AddServerView(model: ServerModel(recentServers: RecentServers()) { _, _ in
-        throw SessionError.Failed(reason: "Not implemented")
-    })
+    AddServerView(model: .mock(recentServers: []))
 }
 
 #Preview("Conversation") {

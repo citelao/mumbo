@@ -38,9 +38,11 @@ final class ServerStatuses {
 
     subscript(server: KnownServer) -> ServerStatus { statuses[server.id] ?? .checking }
 
+    func clear() { statuses = [:] }
+
     /// Checks again every 10 seconds until cancelled.
     func keepUpdating(_ servers: () -> [KnownServer]) async {
-        statuses = [:] // from last time, so out of date
+        clear() // from last time, so out of date
         while !Task.isCancelled {
             await update(servers())
             try? await Task.sleep(for: .seconds(10)) // only throws if cancelled

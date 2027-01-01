@@ -17,6 +17,7 @@
 
     "ios:check": "cargo check -p mumbo-ffi",
     "ios:generate": "./ios/build-rust.sh && cd ios && xcodegen generate --use-cache",
+    "ios:screenshots": "node scripts/ios-screenshots.mts",
 
     "mumble:up": "podman compose -f dev/mumble-server/compose.yaml up -d",
     "mumble:down": "podman compose -f dev/mumble-server/compose.yaml down",
@@ -59,6 +60,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "jsdom": "^29.1.1",
     "sass-embedded": "^1.105.2",
+    "sharp": "^0.35.6",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
     "vitest": "^5.0.4"
