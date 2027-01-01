@@ -38,68 +38,70 @@ impl neteq::codec::AudioDecoder for OpusDecoder {
     }
 }
 
-/// Works out when each of a talker's packets was said, as the RTP-style timestamp
-/// NetEq wants: a count of samples. Nothing is sent during silence, so without
-/// this NetEq would think the next packet was late by however long that lasted.
+/// Gives one talker's packets the timestamps NetEq needs to tell a slow network
+/// from someone who just stopped talking.
+///
+/// Mumble sends nothing while someone is quiet. If NetEq isn't told about that
+/// silence, it thinks their next packet was held up, and plays their voice later
+/// to make up for it. So keep a clock for each talker, and use it to timestamp
+/// every packet before giving it to NetEq.
+///
+/// This leaves network problems to NetEq. While someone is talking, timestamps
+/// say when each packet was recorded, however late it arrives. We only step in
+/// once they say they've finished, as any gap after that is silence.
 #[derive(Default)]
 struct PacketClock {
-    last: Option<LastPacket>,
+    /// What they're saying, or last said. `None` until their first packet.
+    turn: Option<Turn>,
 }
 
-struct LastPacket {
-    frame_number: u64,
-    timestamp: u32,
-    arrived: Instant,
+/// Everything a talker sends up to and including a terminator packet.
+struct Turn {
+    first_frame: u64,
+    first_timestamp: u32,
+    last_timestamp: u32,
+    last_arrived: Instant,
+    is_over: bool,
 }
 
 impl PacketClock {
     /// Mumble numbers every 10 ms, whatever the packet size.
-    const FRAME_MS: u64 = 10;
     const FRAME_SAMPLES: u32 = OUTPUT_SAMPLE_RATE / 100;
 
-    /// Leaves room for packets that should have arrived before the first one.
-    const FIRST_TIMESTAMP: u32 = OUTPUT_SAMPLE_RATE;
-
-    /// Frame numbers can disagree with our clock by this much, as packets can be
-    /// late or out of order. Any more, and the client restarted its count.
-    const MAX_JITTER: Duration = Duration::from_secs(1);
-
     /// NetEq's arithmetic overflows if timestamps jump by 89 s.
-    const MAX_PAUSE: Duration = Duration::from_secs(60);
+    const MAX_SILENCE: Duration = Duration::from_secs(60);
 
-    /// Whether they've been quiet for too long to carry on from the last packet.
-    fn is_stale(&self, now: Instant) -> bool {
-        self.last
-            .as_ref()
-            .is_some_and(|last| now - last.arrived > Self::MAX_PAUSE)
-    }
-
-    fn timestamp(&mut self, frame_number: u64, now: Instant) -> u32 {
-        let frames = |duration: Duration| duration.as_millis() as u64 / Self::FRAME_MS;
-        let samples = |frames: u64| frames as u32 * Self::FRAME_SAMPLES;
-
-        let timestamp = match &self.last {
-            None => Self::FIRST_TIMESTAMP,
-            Some(last) => {
-                let elapsed = now - last.arrived;
-                let ahead = frame_number.wrapping_sub(last.frame_number);
-                let behind = last.frame_number.wrapping_sub(frame_number);
-                if ahead <= frames(elapsed + Self::MAX_JITTER) {
-                    last.timestamp.wrapping_add(samples(ahead))
-                } else if elapsed < Self::MAX_JITTER && behind <= frames(Self::MAX_JITTER) {
-                    last.timestamp.wrapping_sub(samples(behind))
-                } else {
-                    // Mumble's own client restarts its count after 5 s of silence.
-                    last.timestamp.wrapping_add(samples(frames(elapsed)))
-                }
-            }
+    /// Moves the clock on to a packet that has just arrived, and returns its
+    /// timestamp. Call this once for every packet, even one with no audio, as it
+    /// may be the one that ends their turn.
+    fn record_arrival(&mut self, packet: &mumbo_sdk::raw_udp::Audio, now: Instant) -> u32 {
+        let new_turn = |first_timestamp| Turn {
+            first_frame: packet.frame_number,
+            first_timestamp,
+            last_timestamp: first_timestamp,
+            last_arrived: now,
+            is_over: false,
         };
-        self.last = Some(LastPacket {
-            frame_number,
-            timestamp,
-            arrived: now,
-        });
-        timestamp
+        let mut turn = match self.turn.take() {
+            None => new_turn(0),
+            // Clients can restart their frame numbers between turns, so only our
+            // own clock knows how long they were quiet. Numbers from before the
+            // turn began mean they restarted without ending it.
+            Some(last) if last.is_over || packet.frame_number < last.first_frame => {
+                let silence = (now - last.last_arrived).min(Self::MAX_SILENCE);
+                let samples = silence.as_millis() as u32 * (OUTPUT_SAMPLE_RATE / 1000);
+                new_turn(last.last_timestamp.wrapping_add(samples))
+            }
+            Some(turn) => turn,
+        };
+
+        let frames = (packet.frame_number - turn.first_frame) as u32;
+        turn.last_timestamp = turn
+            .first_timestamp
+            .wrapping_add(frames.wrapping_mul(Self::FRAME_SAMPLES));
+        turn.last_arrived = now;
+        turn.is_over = packet.is_terminator;
+        self.turn.insert(turn).last_timestamp
     }
 }
 
@@ -116,15 +118,6 @@ struct Speaker {
 
 impl Speaker {
     fn new() -> Result<Self, Error> {
-        Ok(Self {
-            neteq: Self::new_neteq()?,
-            clock: PacketClock::default(),
-            next_sequence: 0,
-            volume_adjust_db: 0.0,
-        })
-    }
-
-    fn new_neteq() -> Result<neteq::NetEq, Error> {
         let mut neteq = neteq::NetEq::new(neteq::NetEqConfig {
             sample_rate: OUTPUT_SAMPLE_RATE,
             channels: 1,
@@ -138,22 +131,27 @@ impl Speaker {
         let decoder =
             opus::Decoder::new(OUTPUT_SAMPLE_RATE, opus::Channels::Mono).map_err(Error::other)?;
         neteq.register_decoder(OPUS_PAYLOAD_TYPE, Box::new(OpusDecoder(decoder)));
-        Ok(neteq)
+        Ok(Self {
+            neteq,
+            clock: PacketClock::default(),
+            next_sequence: 0,
+            volume_adjust_db: 0.0,
+        })
     }
 
     fn insert_packet(&mut self, packet: &mumbo_sdk::raw_udp::Audio) -> Result<(), Error> {
+        let timestamp = self.clock.record_arrival(packet, Instant::now());
         let opus_data = &packet.opus_data;
+        if opus_data.is_empty() {
+            // Only says the turn is over. We send these when muted mid-phrase, though
+            // Mumble's server usually drops them, as it does all voice once muted.
+            return Ok(());
+        }
         let samples =
             opus::packet::get_nb_samples(opus_data, OUTPUT_SAMPLE_RATE).map_err(Error::other)?;
-        let now = Instant::now();
-        if self.clock.is_stale(now) {
-            // What NetEq learned about their network is out of date anyway.
-            self.neteq = Self::new_neteq()?;
-            self.clock = PacketClock::default();
-        }
         let header = neteq::RtpHeader::new(
             self.next_sequence,
-            self.clock.timestamp(packet.frame_number, now),
+            timestamp,
             packet.sender_session,
             OPUS_PAYLOAD_TYPE,
             false,
@@ -576,6 +574,7 @@ mod tests {
                 .unwrap();
         let mut packet = Vec::new();
         let mut frame_number = 0;
+        let mut talking = false;
 
         let latencies = crate::latency::measure::<Error>(
             5,
@@ -583,11 +582,19 @@ mod tests {
             |frame| {
                 packet.extend_from_slice(frame);
                 if packet.len() == frames_per_packet * MIX_FRAME_SAMPLES {
-                    // Like a client whose voice detection is perfect.
-                    if packet.iter().any(|sample| *sample != 0.0) {
+                    // Like a client whose voice detection is perfect. It ends each
+                    // turn with the first silent packet.
+                    let is_voice = packet.iter().any(|sample| *sample != 0.0);
+                    if is_voice || talking {
                         let opus_data = encoder.encode_vec_float(&packet, 4000).unwrap();
-                        sender.try_send(audio_packet(7, frame_number, opus_data)).unwrap();
+                        sender
+                            .try_send(mumbo_sdk::raw_udp::Audio {
+                                is_terminator: !is_voice,
+                                ..audio_packet(7, frame_number, opus_data)
+                            })
+                            .unwrap();
                     }
+                    talking = is_voice;
                     packet.clear();
                     frame_number += frames_per_packet as u64;
                 }
@@ -636,14 +643,21 @@ mod tests {
     #[test]
     fn a_blip_between_phrases_is_not_mistaken_for_a_slow_network() {
         let mut speaker = Speaker::new().unwrap();
+        // Our usual limit would make a 900 ms mistake look like a slow CI machine.
+        assert_eq!(speaker.neteq.set_maximum_delay(2000), 2000);
         let (_, opus_data) = tone_packets(440.0, 0.5, 1).remove(0);
         // A phrase, a blip and another phrase, as frame numbers.
         let said = [0..150, 240..267, 357..467];
 
         let start = Instant::now();
         for frame in 0..467 {
-            if frame % 2 == 0 && said.iter().any(|said| said.contains(&frame)) {
-                let packet = audio_packet(7, frame, opus_data.clone());
+            if let Some(said) = said.iter().find(|said| said.contains(&frame))
+                && frame % 2 == 0
+            {
+                let packet = mumbo_sdk::raw_udp::Audio {
+                    is_terminator: frame + 2 >= said.end,
+                    ..audio_packet(7, frame, opus_data.clone())
+                };
                 speaker.insert_packet(&packet).unwrap();
             }
             speaker.neteq.get_audio().unwrap();
@@ -651,49 +665,83 @@ mod tests {
             std::thread::sleep((start + next).saturating_duration_since(Instant::now()));
         }
 
-        // It's normally 20 ms, and the 100 ms limit if the pauses look like delays.
+        // It's normally 20 ms, or 900 ms if the pauses look like delays.
         let delay_ms = speaker.neteq.target_delay_ms();
-        assert!(delay_ms < 80, "NetEq is holding back {delay_ms} ms");
+        assert!(delay_ms < 400, "NetEq is holding back {delay_ms} ms");
     }
 
-    /// Timestamps, in ms after the first, of packets given as (frame number, ms
-    /// it arrived).
-    fn timestamps_ms<const N: usize>(packets: [(u64, u64); N]) -> [i64; N] {
+    fn terminator(frame_number: u64) -> mumbo_sdk::raw_udp::Audio {
+        mumbo_sdk::raw_udp::Audio {
+            is_terminator: true,
+            ..audio_packet(7, frame_number, Vec::new())
+        }
+    }
+
+    fn voice(frame_number: u64) -> mumbo_sdk::raw_udp::Audio {
+        audio_packet(7, frame_number, Vec::new())
+    }
+
+    /// Timestamps, in ms, of packets given with when they arrived, in ms.
+    fn timestamps_ms<const N: usize>(
+        packets: [(mumbo_sdk::raw_udp::Audio, u64); N],
+    ) -> [u32; N] {
         let mut clock = PacketClock::default();
         let start = Instant::now();
-        packets.map(|(frame_number, at_ms)| {
-            let timestamp = clock.timestamp(frame_number, start + Duration::from_millis(at_ms));
-            (timestamp as i64 - PacketClock::FIRST_TIMESTAMP as i64) * 1000
-                / OUTPUT_SAMPLE_RATE as i64
+        packets.map(|(packet, at_ms)| {
+            let timestamp = clock.record_arrival(&packet, start + Duration::from_millis(at_ms));
+            timestamp / (OUTPUT_SAMPLE_RATE / 1000)
         })
     }
 
     #[test]
-    fn packets_are_timed_by_when_they_were_said() {
-        // A pause, then a packet that arrives 300 ms late.
+    fn neteq_sees_every_delay_within_a_turn() {
+        // One is 900 ms late, one is lost, and the last two swap places.
         assert_eq!(
-            timestamps_ms([(500, 0), (501, 10), (591, 910), (592, 1220)]),
-            [0, 10, 910, 920]
+            timestamps_ms([
+                (voice(500), 0),
+                (voice(501), 910),
+                (voice(503), 930),
+                (voice(505), 950),
+                (voice(504), 951),
+            ]),
+            [0, 10, 30, 50, 40]
         );
     }
 
     #[test]
-    fn packets_can_arrive_out_of_order() {
+    fn silence_between_turns_is_not_a_delay() {
+        // Whether their count carries on, stands still or restarts.
+        for next in [601, 502, 1] {
+            assert_eq!(
+                timestamps_ms([
+                    (voice(500), 0),
+                    (terminator(501), 10),
+                    (voice(next), 1010),
+                    (voice(next + 1), 1020),
+                ]),
+                [0, 10, 1010, 1020],
+                "next frame number {next}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_client_can_restart_its_count_without_ending_its_turn() {
         assert_eq!(
-            timestamps_ms([(500, 0), (499, 1), (502, 20), (501, 21), (503, 30)]),
-            [0, -10, 20, 10, 30]
+            timestamps_ms([(voice(500), 0), (voice(1), 1000), (voice(2), 1010)]),
+            [0, 1000, 1010]
         );
     }
 
     #[test]
-    fn time_carries_on_when_a_client_restarts_its_count() {
-        assert_eq!(
-            timestamps_ms([(500, 0), (1, 6000), (2, 6010)]),
-            [0, 6000, 6010]
-        );
-        // The new count can be close to the old one, or far ahead of it.
-        assert_eq!(timestamps_ms([(50, 0), (1, 6000)]), [0, 6000]);
-        assert_eq!(timestamps_ms([(1, 0), (1_000_000, 2000)]), [0, 2000]);
+    fn a_terminator_without_audio_ends_a_turn() {
+        let mut speaker = Speaker::new().unwrap();
+        let (_, opus_data) = tone_packets(440.0, 0.5, 1).remove(0);
+        speaker.insert_packet(&audio_packet(7, 0, opus_data)).unwrap();
+
+        speaker.insert_packet(&terminator(2)).unwrap();
+
+        assert!(speaker.clock.turn.unwrap().is_over);
     }
 
     #[test]
@@ -701,12 +749,12 @@ mod tests {
         let mut speaker = Speaker::new().unwrap();
         let packets = tone_packets(440.0, 0.5, 25);
         speaker.insert_packet(&audio_packet(7, 0, packets[0].1.clone())).unwrap();
-        // As if that packet came 2 minutes ago.
-        let last = speaker.clock.last.as_mut().unwrap();
-        last.arrived = last.arrived.checked_sub(Duration::from_secs(120)).unwrap();
-
+        speaker.insert_packet(&terminator(2)).unwrap();
+        // As if that was 2 minutes ago.
+        let turn = speaker.clock.turn.as_mut().unwrap();
+        turn.last_arrived = turn.last_arrived.checked_sub(Duration::from_secs(120)).unwrap();
         for (frame, opus_data) in packets {
-            speaker.insert_packet(&audio_packet(7, 12_000 + frame, opus_data)).unwrap();
+            speaker.insert_packet(&audio_packet(7, frame, opus_data)).unwrap();
         }
 
         let mut speakers = HashMap::from([(7, speaker)]);
