@@ -22,6 +22,26 @@ extension Channel {
     ]
 }
 
+#if DEBUG
+extension Message {
+    static var mocks: [Message] {
+        func ago(_ minutes: Double) -> Date { .now.addingTimeInterval(-minutes * 60) }
+        let me = Person(name: "Ben", isMe: true)
+        let frend = Person(name: "Frend", isMe: false)
+        let quietFrend = Person(name: "Quiet Frend", isMe: false)
+
+        return [
+            Message(time: ago(42), sender: nil, text: "Welcome to WarmItUp! Be nice."),
+            Message(time: ago(30), sender: frend, text: "anyone on tonight?"),
+            Message(time: ago(29), sender: frend, text: "I have an hour, maybe two if I skip dinner, which I am strongly considering"),
+            Message(time: ago(27), sender: me, text: "yes! give me ten minutes"),
+            Message(time: ago(12), sender: quietFrend, text: "my mic is broken so I'm just typing"),
+            Message(time: ago(1), sender: frend, text: "new version is out: mumble.info")
+        ]
+    }
+}
+#endif
+
 extension KnownServer {
     static let mocks = [
         KnownServer(host: "mumble.example.com", username: "Ben"),

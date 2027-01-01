@@ -32,6 +32,7 @@ enum Screenshot: String, View {
                 serverName: "Friday Game Night",
                 users: Self.users,
                 channels: Self.channels,
+                messages: [],
                 isMuted: false,
                 isDeafened: false,
                 onDisconnect: {},

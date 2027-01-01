@@ -1,3 +1,5 @@
+import Foundation
+
 extension User: Identifiable {
     public var id: UInt32 { session }
 }
@@ -34,4 +36,12 @@ extension Error {
     var displayMessage: String {
         (self as? SessionError)?.reason ?? localizedDescription
     }
+}
+
+extension Person {
+    var displayName: String { name ?? "Unknown" }
+}
+
+extension Message {
+    var senderName: String { sender?.displayName ?? "Server" }
 }
