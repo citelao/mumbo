@@ -178,10 +178,22 @@ struct SystemCallTests {
         #expect(model.wasDropped)
     }
 
-    @Test func iOSForgettingTheCallLeavesTheServer() async {
+    @Test func iOSForgettingTheCallLeavesTheServerAndSaysWhy() async {
         await model.join(login)
         await phone.reset()
         #expect(hasLeft)
+        #expect(model.wasDropped)
+        #expect(model.shownReason == "iOS ended the call.")
+    }
+
+    /// As the Simulator does when it can't show its call screen. It looks just like tapping End.
+    @Test func iOSEndingTheCallBeforeTheAudioStartsSaysWhy() async {
+        phone.activatesAudio = false
+        await model.join(login)
+        await phone.tapEnd()
+        #expect(hasLeft)
+        #expect(model.wasDropped)
+        #expect(model.shownReason == "iOS couldn't start the call. Try joining again.")
     }
 
     /// Or iOS would show a call that we've left.
@@ -444,7 +456,7 @@ struct SystemCallFailureTests {
         try await phone.systemCall.start(serverName: "example.com")
         await deliverEvents()
 
-        #expect(delegate.ends == 1)
+        #expect(delegate.ends == ["Couldn't start the call: Bad audio"])
         #expect(phone.call?.isConnected != true)
     }
 
@@ -458,10 +470,10 @@ struct SystemCallFailureTests {
 @MainActor
 private final class FakeDelegate: SystemCallDelegate {
     var startError: (any Error)?
-    private(set) var ends = 0
+    private(set) var ends: [String?] = []
 
     func callStarted() throws { if let startError { throw startError } }
     func callAudioStarted(session: AVAudioSession) {}
     func callMuted(_ muted: Bool) throws {}
-    func callEnded() { ends += 1 }
+    func callEnded(reason: String?) { ends.append(reason) }
 }

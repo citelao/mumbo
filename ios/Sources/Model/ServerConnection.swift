@@ -50,7 +50,7 @@ final class ServerConnection {
     /// Why the connection ended, once it has.
     private(set) var endReason: String?
 
-    /// Whether the system ended the call, e.g. because we tapped End on its call screen.
+    /// Whether we ended the call ourselves, e.g. by tapping End on the system's call screen.
     private(set) var hasLeft = false
 
     /// `nil` only while opening.
@@ -217,8 +217,15 @@ extension ServerConnection : SystemCallDelegate {
         refresh()
     }
 
-    func callEnded() async {
-        if endReason == nil { hasLeft = true } // otherwise we were dropped, and should say why
+    func callEnded(reason: String?) async {
+        // iOS doesn't say whether we tapped End or it gave up on the call. But it gives up before turning the
+        // audio on, which is too soon for us to have tapped anything.
+        let reason = reason ?? (hasPlayedOurJoin ? nil : "iOS couldn't start the call. Try joining again.")
+        if leaving == nil, let reason {
+            ended(reason: reason)
+        } else if endReason == nil {
+            hasLeft = true // otherwise we were dropped, and should say why
+        }
         disconnect()
         await leaveSound?.value
     }
