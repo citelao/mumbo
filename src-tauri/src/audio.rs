@@ -31,8 +31,8 @@ pub struct AudioDevice {
     // Whether this device is the default input device
     pub is_default: bool,
 
-    /// How many channels we'd record from. `None` for outputs, or if we can't
-    /// tell (e.g. a saved device, which may be unplugged).
+    /// The number of channels this input device offers. `None` for outputs, or
+    /// if we can't tell (e.g. a saved device, which may be unplugged).
     pub channels: Option<u16>,
 }
 
@@ -448,7 +448,7 @@ pub struct SavedPreferences {
     pub input: Option<SavedDevice>,
     #[serde(default)]
     pub output: Option<SavedDevice>,
-    /// The only input channel to record, from 0; `None` mixes them all.
+    /// Which input channel to record, counting from 0. `None` mixes them all.
     #[serde(default)]
     pub input_channel: Option<u16>,
     /// Whether RNNoise cleans up the mic. On unless the user turned it off.
@@ -504,7 +504,7 @@ pub struct AudioModule {
     // now it is loaded once at startup.
     input_devices: tokio::sync::watch::Sender<Vec<AudioDevice>>,
     preferred_input_device: tokio::sync::watch::Sender<Option<AudioDevice>>,
-    /// The only channel of it to record, from 0; `None` mixes them all.
+    /// Which channel of it to record, counting from 0. `None` mixes them all.
     preferred_input_channel: tokio::sync::watch::Sender<Option<u16>>,
 
     output_devices: tokio::sync::watch::Sender<Vec<AudioDevice>>,
@@ -598,8 +598,8 @@ impl AudioModule {
     }
 
     /// Prefers the listed input device with this `id` the next time audio
-    /// starts. `None` goes back to following the system default. Choosing a
-    /// different device forgets the channel, which belonged to the old one.
+    /// starts. Choosing a different device forgets the channel, which belonged
+    /// to the old one. `None` goes back to following the system default.
     pub fn select_input_device(&self, id: Option<&str>) -> Result<(), AudioError> {
         let device = id
             .map(|id| find_device(&self.input_devices.borrow(), id))
@@ -616,8 +616,8 @@ impl AudioModule {
         self.preferred_input_channel.subscribe()
     }
 
-    /// Records only this channel (from 0) the next time audio starts. `None`
-    /// goes back to mixing them all.
+    /// Sets which channel to record (counting from 0) the next time audio
+    /// starts. `None` goes back to mixing them all.
     pub fn select_input_channel(&self, channel: Option<u16>) {
         self.preferred_input_channel.send_replace(channel);
     }

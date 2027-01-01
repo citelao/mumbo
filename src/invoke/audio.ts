@@ -6,7 +6,7 @@ const AudioDeviceSchema = z.object({
     id: z.string(),
     name: z.string(),
     is_default: z.boolean(),
-    // How many channels an input records; null for outputs, or if unknown.
+    // The number of channels an input offers; null for outputs, or if unknown.
     channels: z.number().int().positive().nullable(),
 });
 export type AudioDevice = z.infer<typeof AudioDeviceSchema>;
@@ -31,7 +31,7 @@ export interface AudioDeviceHandlers {
     /** The id of the preferred device, or null for the system default. */
     onInputSelected: (deviceId: string | null) => void;
     onOutputSelected: (deviceId: string | null) => void;
-    /** The only input channel recorded (from 0), or null when all are mixed. */
+    /** Which input channel is recorded (counting from 0), or null when all are mixed. */
     onInputChannel: (channel: number | null) => void;
     /** Whether mic noise suppression is on. */
     onNoiseSuppression: (enabled: boolean) => void;
@@ -75,7 +75,7 @@ export async function setAudioInputDevice(deviceId: string | null): Promise<void
 export async function setAudioOutputDevice(deviceId: string | null): Promise<void> {
     return invoke("set_audio_output_device", { deviceId });
 }
-/** Counts from 0; `null` mixes every channel. */
+/** Sets which input channel to record, counting from 0. `null` mixes them all. */
 export async function setAudioInputChannel(channel: number | null): Promise<void> {
     return invoke("set_audio_input_channel", { channel });
 }

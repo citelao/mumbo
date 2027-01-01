@@ -155,7 +155,7 @@ fn set_audio_input_device(
         .map_err(|e| e.to_string())
 }
 
-/// Counts from 0. `None` mixes every channel.
+/// Sets which input channel to record, counting from 0. `None` mixes them all.
 #[tauri::command]
 fn set_audio_input_channel(state: tauri::State<'_, AppState>, channel: Option<u16>) {
     state.audio_module.select_input_channel(channel);
@@ -543,7 +543,7 @@ const AUDIO_OUTPUT_DEVICES_EVENT: &str = "audio-output-devices-changed";
 /// The device the user prefers (an `AudioDevice`), or null to follow the system default.
 const AUDIO_INPUT_SELECTED_EVENT: &str = "audio-input-device-selected";
 const AUDIO_OUTPUT_SELECTED_EVENT: &str = "audio-output-device-selected";
-/// The only input channel to record (from 0), or null to mix them all.
+/// Which input channel to record (counting from 0), or null to mix them all.
 const AUDIO_INPUT_CHANNEL_EVENT: &str = "audio-input-channel-selected";
 /// Whether mic noise suppression is on (a bool).
 const AUDIO_NOISE_SUPPRESSION_EVENT: &str = "audio-noise-suppression-changed";

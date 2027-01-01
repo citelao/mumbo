@@ -97,7 +97,7 @@ export default function LoginPage(props: LoginPageProps) {
     const [selectedAudioOutputId, setSelectedAudioOutputId] = useState<string | null>(null);
     const [audioInputDevices, setAudioInputDevices] = useState<AudioDevice[]>([]);
     const [audioOutputDevices, setAudioOutputDevices] = useState<AudioDevice[]>([]);
-    // Counts from 0; null mixes every channel.
+    // Which input channel to record, counting from 0; null mixes them all.
     const [selectedInputChannel, setSelectedInputChannel] = useState<number | null>(null);
     const inputChannelCount = audioInputDevices
         .find((d) => selectedAudioInputId === null ? d.is_default : d.id === selectedAudioInputId)
