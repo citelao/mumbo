@@ -30,6 +30,10 @@ pub struct AudioDevice {
 
     // Whether this device is the default input device
     pub is_default: bool,
+
+    /// How many channels we'd record from. `None` for outputs, or if we can't
+    /// tell (e.g. a saved device, which may be unplugged).
+    pub channels: Option<u16>,
 }
 
 /// `cpal::default_host()`, made safe to call from short-lived threads on Windows.
@@ -75,11 +79,16 @@ pub fn get_audio_input_devices() -> Result<Vec<AudioDevice>, cpal::Error> {
             let name = desc.name();
             let id = d.id().ok()?;
             let id_str = id.to_string();
+            let channels = input_stream_config(&d)
+                .inspect_err(|e| log::warn!("Couldn't count the channels of {name:?}: {e}"))
+                .ok()
+                .map(|config| config.channels);
 
             Some(AudioDevice {
                 id: id_str,
                 name: name.to_string(),
                 is_default: Some(&id) == default_device_id.as_ref(),
+                channels,
             })
         })
         .collect();
@@ -104,6 +113,7 @@ pub fn get_audio_output_devices() -> Result<Vec<AudioDevice>, cpal::Error> {
                 id: id_str,
                 name: name.to_string(),
                 is_default: Some(&id) == default_device_id.as_ref(),
+                channels: None,
             })
         })
         .collect();
@@ -322,6 +332,41 @@ fn resolve_device(
     found.or(default)
 }
 
+/// Prefers 48 kHz f32, which needs no resampling.
+fn input_stream_config(device: &cpal::Device) -> Result<cpal::StreamConfig, cpal::Error> {
+    // TODO: better config detection. e.g. handling arbitrary sample rates & channel counts.
+    let preferred = device
+        .supported_input_configs()?
+        .filter(|c| c.sample_format() == cpal::SampleFormat::F32)
+        .find_map(|c| c.try_with_sample_rate(DESIRED_INPUT_SAMPLE_RATE));
+    Ok(match preferred {
+        Some(supported) => supported.config(),
+        None => device.default_input_config()?.config(),
+    })
+}
+
+/// The channel to record, or `None` to mix them all: either nothing was chosen,
+/// or this device doesn't have that channel.
+fn resolve_channel(preferred: Option<u16>, channels: u16) -> Option<usize> {
+    let preferred = preferred?;
+    if preferred >= channels {
+        log::warn!(
+            "The mic has {channels} channels, so there is no channel {}; mixing them all",
+            preferred + 1
+        );
+        return None;
+    }
+    Some(preferred.into())
+}
+
+/// One mono sample from `frame`, which has one sample per channel.
+fn mic_sample(frame: &[f32], channel: Option<usize>) -> f32 {
+    match channel {
+        Some(channel) => frame[channel],
+        None => frame.iter().sum::<f32>() / frame.len() as f32,
+    }
+}
+
 /// Prefers 48 kHz f32, since playback is not resampled.
 fn output_stream_config(device: &cpal::Device) -> Result<cpal::StreamConfig, AudioError> {
     let preferred = device
@@ -391,6 +436,7 @@ impl From<SavedDevice> for AudioDevice {
             id: saved.id,
             name: saved.name,
             is_default: false,
+            channels: None,
         }
     }
 }
@@ -402,6 +448,9 @@ pub struct SavedPreferences {
     pub input: Option<SavedDevice>,
     #[serde(default)]
     pub output: Option<SavedDevice>,
+    /// The only input channel to record, from 0; `None` mixes them all.
+    #[serde(default)]
+    pub input_channel: Option<u16>,
     /// Whether RNNoise cleans up the mic. On unless the user turned it off.
     #[serde(default = "default_noise_suppression")]
     pub noise_suppression: bool,
@@ -416,6 +465,7 @@ impl Default for SavedPreferences {
         Self {
             input: None,
             output: None,
+            input_channel: None,
             noise_suppression: default_noise_suppression(),
         }
     }
@@ -425,11 +475,13 @@ impl SavedPreferences {
     pub fn of(
         input: Option<&AudioDevice>,
         output: Option<&AudioDevice>,
+        input_channel: Option<u16>,
         noise_suppression: bool,
     ) -> Self {
         Self {
             input: input.map(SavedDevice::from),
             output: output.map(SavedDevice::from),
+            input_channel,
             noise_suppression,
         }
     }
@@ -452,6 +504,8 @@ pub struct AudioModule {
     // now it is loaded once at startup.
     input_devices: tokio::sync::watch::Sender<Vec<AudioDevice>>,
     preferred_input_device: tokio::sync::watch::Sender<Option<AudioDevice>>,
+    /// The only channel of it to record, from 0; `None` mixes them all.
+    preferred_input_channel: tokio::sync::watch::Sender<Option<u16>>,
 
     output_devices: tokio::sync::watch::Sender<Vec<AudioDevice>>,
     preferred_output_device: tokio::sync::watch::Sender<Option<AudioDevice>>,
@@ -494,11 +548,13 @@ impl AudioModule {
         let (preferred_output_device_tx, _) =
             tokio::sync::watch::channel(saved.output.map(AudioDevice::from));
 
+        let (preferred_input_channel_tx, _) = tokio::sync::watch::channel(saved.input_channel);
         let (noise_suppression_tx, _) = tokio::sync::watch::channel(saved.noise_suppression);
 
         Ok(AudioModule {
             input_devices: input_devices_tx,
             preferred_input_device: preferred_input_device_tx,
+            preferred_input_channel: preferred_input_channel_tx,
             output_devices: output_devices_tx,
             preferred_output_device: preferred_output_device_tx,
             noise_suppression: noise_suppression_tx,
@@ -542,13 +598,28 @@ impl AudioModule {
     }
 
     /// Prefers the listed input device with this `id` the next time audio
-    /// starts. `None` goes back to following the system default.
+    /// starts. `None` goes back to following the system default. Choosing a
+    /// different device forgets the channel, which belonged to the old one.
     pub fn select_input_device(&self, id: Option<&str>) -> Result<(), AudioError> {
         let device = id
             .map(|id| find_device(&self.input_devices.borrow(), id))
             .transpose()?;
+        let current = self.preferred_input_device.borrow().as_ref().map(|d| d.id.clone());
+        if current.as_deref() != id {
+            self.select_input_channel(None);
+        }
         self.set_preferred_input_device(device);
         Ok(())
+    }
+
+    pub fn preferred_input_channel(&self) -> tokio::sync::watch::Receiver<Option<u16>> {
+        self.preferred_input_channel.subscribe()
+    }
+
+    /// Records only this channel (from 0) the next time audio starts. `None`
+    /// goes back to mixing them all.
+    pub fn select_input_channel(&self, channel: Option<u16>) {
+        self.preferred_input_channel.send_replace(channel);
     }
 
     /// Prefers the listed output device with this `id`. `None` goes back to
@@ -597,17 +668,10 @@ impl AudioModule {
         let (mut output_producer, mut output_consumer) =
             HeapRb::<i16>::new(SPEAKER_HEADROOM_SAMPLES).split();
 
-        // TODO: better config detection. e.g. handling arbitrary sample rates & channel counts.
-        let input_config = input_device
-            .supported_input_configs()?
-            .filter(|c| c.sample_format() == cpal::SampleFormat::F32)
-            .find_map(|c| c.try_with_sample_rate(DESIRED_INPUT_SAMPLE_RATE));
-        let input_config = match input_config {
-            Some(supported) => supported.config(),
-            None => input_device.default_input_config()?.config(),
-        };
-
+        let input_config = input_stream_config(&input_device)?;
         let input_channels = input_config.channels;
+        let input_channel =
+            resolve_channel(*self.preferred_input_channel.borrow(), input_channels);
         let input_rate = input_config.sample_rate;
 
         // Allocate enough headroom for ~200ms of audio.
@@ -628,8 +692,9 @@ impl AudioModule {
         apm.set_stream_delay_ms(50)?;
 
         log::info!(
-            "Audio input: {:?}, {input_config:?}",
-            input_device.description()?
+            "Audio input: {:?}, {input_config:?}, channel: {}",
+            input_device.description()?,
+            input_channel.map_or("all".into(), |channel| (channel + 1).to_string())
         );
         log::info!(
             "Audio output: {:?}, {output_config:?}",
@@ -648,8 +713,7 @@ impl AudioModule {
                 input_config,
                 move |input: &[f32], _| {
                     for frame in input.chunks(input_channels as usize) {
-                        let mono = frame.iter().sum::<f32>() / input_channels as f32;
-                        let _ = input_producer.try_push(mono);
+                        let _ = input_producer.try_push(mic_sample(frame, input_channel));
                     }
                 },
                 |err| log::error!("mic stream error: {err}"),
@@ -1092,14 +1156,15 @@ mod tests {
             id: "mic".into(),
             name: "Dock Mic".into(),
             is_default: true,
+            channels: Some(2),
         };
-        let saved = SavedPreferences::of(Some(&selected), None, false);
+        let saved = SavedPreferences::of(Some(&selected), None, Some(1), false);
 
         let json = serde_json::to_value(&saved).unwrap();
-        // is_default describes the moment it was saved, so it is not kept.
+        // is_default and channels describe the moment it was saved, so they are not kept.
         assert_eq!(
             json,
-            serde_json::json!({ "input": { "id": "mic", "name": "Dock Mic" }, "output": null, "noise_suppression": false })
+            serde_json::json!({ "input": { "id": "mic", "name": "Dock Mic" }, "output": null, "input_channel": 1, "noise_suppression": false })
         );
 
         assert_eq!(SavedPreferences::from_stored(Some(json)), saved);
@@ -1155,6 +1220,7 @@ mod tests {
                 name: "Dock Mic".into(),
             }),
             output: None,
+            input_channel: None,
             noise_suppression: true,
         };
 
@@ -1180,6 +1246,7 @@ mod tests {
             id: id.into(),
             name: id.into(),
             is_default: false,
+            channels: None,
         }
     }
 
@@ -1275,6 +1342,48 @@ mod tests {
         );
     }
 
+    /// Like an audio interface whose last two channels are what the computer is playing.
+    #[test]
+    fn a_chosen_channel_is_recorded_alone_at_full_volume() {
+        let frame = [0.5, 0.0, 0.25, 0.25];
+        assert_eq!(mic_sample(&frame, resolve_channel(Some(0), 4)), 0.5);
+        assert_eq!(mic_sample(&frame, resolve_channel(Some(1), 4)), 0.0);
+    }
+
+    #[test]
+    fn all_channels_are_mixed_unless_one_is_chosen() {
+        let frame = [0.5, 0.0, 0.25, 0.25];
+        assert_eq!(mic_sample(&frame, resolve_channel(None, 4)), 0.25);
+    }
+
+    /// E.g. the interface was unplugged, so we fell back to a laptop's mic.
+    #[test]
+    fn a_channel_the_device_lacks_mixes_them_all() {
+        assert_eq!(resolve_channel(Some(3), 4), Some(3));
+        assert_eq!(resolve_channel(Some(4), 4), None);
+        assert_eq!(resolve_channel(Some(1), 1), None);
+    }
+
+    #[test]
+    fn choosing_another_device_forgets_the_channel() {
+        let module = module_with(vec![device("a"), device("b")], vec![]);
+        module.select_input_device(Some("a")).unwrap();
+        module.select_input_channel(Some(1));
+
+        module.select_input_device(Some("a")).unwrap();
+        assert_eq!(*module.preferred_input_channel.borrow(), Some(1), "same device");
+
+        module.select_input_device(Some("b")).unwrap();
+        assert_eq!(*module.preferred_input_channel.borrow(), None);
+    }
+
+    #[test]
+    fn the_saved_channel_is_restored() {
+        let saved = SavedPreferences { input_channel: Some(1), ..Default::default() };
+        let module = AudioModule::new(saved).unwrap();
+        assert_eq!(*module.preferred_input_channel.borrow(), Some(1));
+    }
+
     #[test]
     fn input_devices_are_well_formed() {
         check(&get_audio_input_devices().expect("enumerating inputs"));
@@ -1308,11 +1417,13 @@ mod tests {
                 id: "built-in-mic".into(),
                 name: "Built-in Microphone".into(),
                 is_default: true,
+                channels: Some(1),
             },
             AudioDevice {
                 id: "usb-mic".into(),
                 name: "USB Microphone".into(),
                 is_default: false,
+                channels: Some(4),
             },
         ];
         let fixture: serde_json::Value =

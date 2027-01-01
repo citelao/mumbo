@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import fixture from "../../src-tauri/fixtures/audio_devices.json";
 import { emit, listen } from "@tauri-apps/api/event";
 import {
+    setAudioInputChannel,
     setAudioInputDevice,
     setAudioOutputDevice,
     setNoiseSuppression,
@@ -32,8 +33,8 @@ beforeEach(() => {
 });
 
 const devices = [
-    { id: "a", name: "Built-in", is_default: true },
-    { id: "b", name: "USB", is_default: false },
+    { id: "a", name: "Built-in", is_default: true, channels: 1 },
+    { id: "b", name: "USB", is_default: false, channels: null },
 ];
 
 describe("subscribeAudioDevices", () => {
@@ -42,15 +43,17 @@ describe("subscribeAudioDevices", () => {
         const onOutputs = vi.fn();
         const onInputSelected = vi.fn();
         const onOutputSelected = vi.fn();
+        const onInputChannel = vi.fn();
         const onNoiseSuppression = vi.fn();
-        const stop = await subscribeAudioDevices({ onInputs, onOutputs, onInputSelected, onOutputSelected, onNoiseSuppression });
-        return { onInputs, onOutputs, onInputSelected, onOutputSelected, onNoiseSuppression, stop };
+        const stop = await subscribeAudioDevices({ onInputs, onOutputs, onInputSelected, onOutputSelected, onInputChannel, onNoiseSuppression });
+        return { onInputs, onOutputs, onInputSelected, onOutputSelected, onInputChannel, onNoiseSuppression, stop };
     };
     const send = (event: string, payload: unknown) => listeners[event]!({ payload });
 
     it("registers every listener before announcing itself", async () => {
         await setup();
         expect(Object.keys(listeners).sort()).toEqual([
+            "audio-input-channel-selected",
             "audio-input-device-selected",
             "audio-input-devices-changed",
             "audio-noise-suppression-changed",
@@ -120,6 +123,13 @@ describe("subscribeAudioDevices", () => {
         consoleError.mockRestore();
     });
 
+    it("sends the selected input channel, or null for all of them", async () => {
+        const { onInputChannel } = await setup();
+        send("audio-input-channel-selected", 0);
+        send("audio-input-channel-selected", null);
+        expect(onInputChannel.mock.calls).toEqual([[0], [null]]);
+    });
+
     it("sends whether noise suppression is on", async () => {
         const { onNoiseSuppression } = await setup();
         send("audio-noise-suppression-changed", false);
@@ -145,7 +155,15 @@ describe("subscribeAudioDevices", () => {
         const { stop } = await setup();
         expect(unlisten).not.toHaveBeenCalled();
         stop();
-        expect(unlisten).toHaveBeenCalledTimes(5);
+        expect(unlisten).toHaveBeenCalledTimes(6);
+    });
+});
+
+describe("setAudioInputChannel", () => {
+    it.each([0, 1, null])("passes the channel: %s", async (channel) => {
+        mockInvoke.mockResolvedValue(undefined);
+        await setAudioInputChannel(channel);
+        expect(mockInvoke).toHaveBeenCalledWith("set_audio_input_channel", { channel });
     });
 });
 

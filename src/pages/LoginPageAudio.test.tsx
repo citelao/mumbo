@@ -12,18 +12,19 @@ vi.mock("../invoke", async (orig) => ({
 vi.mock("../invoke/audio", async (orig) => ({
     ...(await orig<typeof import("../invoke/audio")>()),
     subscribeAudioDevices: vi.fn(),
+    setAudioInputChannel: vi.fn(),
     setAudioInputDevice: vi.fn(),
     setAudioOutputDevice: vi.fn(),
     setNoiseSuppression: vi.fn(),
 }));
 
 const inputs = [
-    { id: "in-a", name: "Built-in Mic", is_default: false },
-    { id: "in-b", name: "USB Mic", is_default: true },
+    { id: "in-a", name: "Built-in Mic", is_default: false, channels: 1 },
+    { id: "in-b", name: "USB Mic", is_default: true, channels: 1 },
 ];
 const outputs = [
-    { id: "out-a", name: "Speakers", is_default: true },
-    { id: "out-b", name: "Headphones", is_default: false },
+    { id: "out-a", name: "Speakers", is_default: true, channels: null },
+    { id: "out-b", name: "Headphones", is_default: false, channels: null },
 ];
 
 let handlers: audio.AudioDeviceHandlers;
@@ -32,6 +33,7 @@ const stopListening = vi.fn();
 beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     stopListening.mockReset();
+    vi.mocked(audio.setAudioInputChannel).mockReset().mockResolvedValue(undefined);
     vi.mocked(audio.setAudioInputDevice).mockReset().mockResolvedValue(undefined);
     vi.mocked(audio.setAudioOutputDevice).mockReset().mockResolvedValue(undefined);
     vi.mocked(audio.setNoiseSuppression).mockReset().mockResolvedValue(undefined);
@@ -193,7 +195,7 @@ describe("LoginPage audio settings", () => {
         await renderWithDevices();
         await user.selectOptions(select("Audio input"), "in-a");
 
-        act(() => handlers.onInputs([...inputs, { id: "in-c", name: "Dock Mic", is_default: false }]));
+        act(() => handlers.onInputs([...inputs, { id: "in-c", name: "Dock Mic", is_default: false, channels: 1 }]));
 
         await screen.findByRole("option", { name: "Dock Mic" });
         expect(select("Audio input").value).toBe("in-a");
@@ -227,6 +229,41 @@ describe("LoginPage audio settings", () => {
         const { unmount } = await renderWithDevices();
         unmount();
         await waitFor(() => expect(stopListening).toHaveBeenCalledOnce());
+    });
+
+    describe("input channel", () => {
+        const withInterface = [
+            { id: "in-a", name: "Built-in Mic", is_default: false, channels: 1 },
+            { id: "in-c", name: "Interface", is_default: true, channels: 4 },
+        ];
+
+        it("lists the channels of the default device", async () => {
+            await renderWithDevices(withInterface);
+            const options = Array.from(select("Input channel").options, (o) => o.textContent);
+            expect(options).toEqual(["All channels (mixed)", "Channel 1", "Channel 2", "Channel 3", "Channel 4"]);
+            expect(select("Input channel").value).toBe("");
+        });
+
+        it("is hidden for a device with one channel", async () => {
+            const user = userEvent.setup();
+            await renderWithDevices(withInterface);
+            await user.selectOptions(select("Audio input"), "in-a");
+            expect(screen.queryByLabelText("Input channel")).toBeNull();
+        });
+
+        it("shows the channel the backend already prefers", async () => {
+            await renderWithDevices(withInterface);
+            act(() => handlers.onInputChannel(1));
+            expect(select("Input channel").selectedOptions[0]?.textContent).toBe("Channel 2");
+        });
+
+        it("tells the backend which channel the user picks, and when they go back to all", async () => {
+            const user = userEvent.setup();
+            await renderWithDevices(withInterface);
+            await user.selectOptions(select("Input channel"), "Channel 1");
+            await user.selectOptions(select("Input channel"), "All channels (mixed)");
+            expect(vi.mocked(audio.setAudioInputChannel).mock.calls).toEqual([[0], [null]]);
+        });
     });
 
     describe("noise suppression", () => {
