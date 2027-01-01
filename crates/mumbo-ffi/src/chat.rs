@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use mumble_messages::received::{Block, Span, parse_message};
+use mumble_messages::received::{self, Block, Span, parse_message};
 use mumbo_sdk::state::{ChatTextMessage, MumbleState, ServerTextMessage, TextMessage};
 
 use crate::User;
@@ -39,8 +39,9 @@ pub enum Audience {
 pub enum MessageBlock {
     /// One or more lines of text.
     Text { spans: Vec<TextSpan> },
-    /// An image, which we can't show yet.
-    Image,
+    /// `None` if we won't show it: it's from the internet, too big, or not a type
+    /// we know.
+    Image { file: Option<ImageFile> },
 }
 
 /// Some text that's all the same link, or not a link.
@@ -51,11 +52,21 @@ pub struct TextSpan {
     pub link: Option<String>,
 }
 
+/// A PNG, JPEG, GIF or WebP file from someone else, which may be broken.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ImageFile {
+    pub data: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
 impl From<Block> for MessageBlock {
     fn from(block: Block) -> Self {
         match block {
             Block::Text { spans } => Self::Text { spans: spans.into_iter().map(TextSpan::from).collect() },
-            Block::Image => Self::Image,
+            Block::Image { file } => Self::Image {
+                file: file.map(|received::ImageFile { data, width, height }| ImageFile { data, width, height }),
+            },
         }
     }
 }

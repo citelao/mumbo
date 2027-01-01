@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Mumbo
 
 @MainActor
@@ -160,6 +161,32 @@ struct TextSpanTests {
         ])
         #expect(String(text.characters) == "see this")
         #expect(text.runs.map(\.link) == [nil, URL(string: "https://example.com/?a=1")])
+    }
+}
+
+struct ImageFileTests {
+    @Test func hasASize() {
+        #expect(ImageFile(data: Data([1]), width: 4, height: 3).size == CGSize(width: 4, height: 3))
+    }
+}
+
+struct ImageDecoderTests {
+    private func png(width: Int, height: Int) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+            .pngData { $0.fill(CGRect(x: 0, y: 0, width: width, height: height)) }
+    }
+
+    @Test func shrinksHugeImages() async {
+        #expect(await ImageDecoder.shared.decode(png(width: 40, height: 30))?.size == CGSize(width: 40, height: 30))
+        #expect(await ImageDecoder.shared.decode(png(width: 3200, height: 200))?.size == CGSize(width: 1600, height: 100))
+    }
+
+    @Test func brokenImagesAreNil() async {
+        #expect(await ImageDecoder.shared.decode(Data()) == nil)
+        #expect(await ImageDecoder.shared.decode(Data("nonsense".utf8)) == nil)
+        #expect(await ImageDecoder.shared.decode(png(width: 40, height: 30).prefix(40)) == nil)
     }
 }
 

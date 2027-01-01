@@ -1,6 +1,6 @@
 // Stand-in servers and their contents, for previews.
 
-import Foundation
+import UIKit
 
 extension User {
     static let mocks = [
@@ -29,6 +29,12 @@ extension Message {
         let me = Sender.user(user: User.mocks[0])
         let frend = Sender.user(user: User.mocks[1])
         let quietFrend = Sender.user(user: User.mocks[2])
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 260)).pngData { context in
+            UIColor.systemIndigo.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 400, height: 260))
+            UIColor.systemYellow.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 250, y: 40, width: 90, height: 90))
+        }
 
         return [
             Message(time: ago(42), sender: .server, audience: .channel, blocks: [
@@ -45,7 +51,8 @@ extension Message {
             ]),
             Message(time: ago(12), sender: quietFrend, audience: .channel, blocks: [
                 .text(spans: [TextSpan(text: "my mic is broken so I'm just typing")]),
-                .image
+                .image(file: ImageFile(data: picture, width: 400, height: 260)),
+                .image(file: nil)
             ]),
             Message(time: ago(5), sender: .user(user: User.mocks[4]), audience: .direct(recipients: [User.mocks[0]]), blocks: [
                 .text(spans: [TextSpan(text: "psst, come to Team A")])

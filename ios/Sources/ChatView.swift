@@ -126,7 +126,9 @@ struct MessageRow: View {
                     Text(AttributedString(spans))
                         .foregroundStyle(message.sender == .server ? .secondary : .primary)
                         .textSelection(.enabled)
-                case .image:
+                case .image(let file?):
+                    MessageImage(data: file.data, size: file.size)
+                case .image(nil):
                     ImagePlaceholder()
                 }
             }
@@ -149,6 +151,51 @@ struct PrivacyLabel: View {
         if recipients.allSatisfy(\.isMe) { return "Only you" }
         let names = recipients.map { $0.isMe ? "you" : $0.name }
         return "To " + names.formatted(.list(type: .and))
+    }
+}
+
+struct MessageImage: View {
+    private enum Loading { case loading, loaded(UIImage), failed }
+
+    var data: Data
+    var size: CGSize
+    @State private var loading = Loading.loading
+    @State private var isNearScreen = false
+
+    var body: some View {
+        if case .failed = loading {
+            ImagePlaceholder()
+        } else {
+            Rectangle()
+                .fill(.quaternary)
+                .overlay {
+                    if case .loaded(let image) = loading {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    }
+                }
+                .aspectRatio(size, contentMode: .fit)
+                .frame(maxWidth: size.width, maxHeight: min(size.height, 360), alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement()
+                .accessibilityLabel("Image")
+                .accessibilityAddTraits(.isImage)
+                .onGeometryChange(for: Bool.self) { geometry in
+                    let screen = geometry.bounds(of: .scrollView) ?? .infinite
+                    return screen.insetBy(dx: 0, dy: -screen.height).intersects(CGRect(origin: .zero, size: geometry.size))
+                } action: {
+                    isNearScreen = $0
+                }
+                // Decoded images are big, so only keep the ones we need.
+                .task(id: isNearScreen) {
+                    guard isNearScreen else {
+                        loading = .loading
+                        return
+                    }
+                    let image = await ImageDecoder.shared.decode(data)
+                    guard !Task.isCancelled else { return } // scrolled away in the meantime
+                    loading = image.map(Loading.loaded) ?? .failed
+                }
+        }
     }
 }
 
@@ -179,6 +226,25 @@ struct MessageComposer: View {
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+/// Decodes one image at a time, or several large ones at once could use up our memory.
+actor ImageDecoder {
+    static let shared = ImageDecoder()
+
+    /// `nil` if the image is broken, as anyone can send us one.
+    func decode(_ data: Data) -> UIImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, // turns photos the right way up
+            kCGImageSourceThumbnailMaxPixelSize: 1600, // the largest that mumbo sends
+            kCGImageSourceShouldCacheImmediately: true // or it would decode on the main thread
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        else { return nil }
+        return UIImage(cgImage: image)
     }
 }
 
