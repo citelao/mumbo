@@ -7,7 +7,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/citelao/mumbo"
 
 [features]
-# Measures latency; only for tests and contrib/latency-meter.
+# Measures latency; only for tests.
 testing = []
 
 [dependencies]

@@ -1,4 +1,4 @@
-//! Measures how late a voice is heard, for tests and `contrib/latency-meter`.
+//! Measures how late a voice is heard, for tests.
 //!
 //! Someone says a few phrases, each ending in a marker: a short chirp that can
 //! be found again in what the listener hears, even after Opus and NetEq have
@@ -11,25 +11,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const SAMPLE_RATE: usize = 48_000;
+const SAMPLE_RATE: usize = 48_000;
 const SAMPLES_PER_MS: usize = SAMPLE_RATE / 1000;
 const FRAME_MS: usize = 10;
 const FRAME_SAMPLES: usize = FRAME_MS * SAMPLES_PER_MS;
 
 /// From the start of one phrase to the start of the next. Anything later than
 /// this would be mistaken for the next phrase.
-pub const PHRASE_PERIOD_MS: usize = 2500;
-/// Where the marker is in each phrase. It comes last, so that on a recording of
-/// both the talker and the listener, the talker is quiet by the time the
-/// listener hears it.
-pub const MARKER_AT_MS: usize = 600;
-pub const MARKER_MS: usize = 40;
+const PHRASE_PERIOD_MS: usize = 2500;
+/// Where the marker is in each phrase.
+const MARKER_AT_MS: usize = 600;
+const MARKER_MS: usize = 40;
 
 /// How closely a sound must match the marker, from 0 to 1.
 const MIN_MATCH: f32 = 0.5;
 
 /// `phrases` phrases with silence between them, at `SAMPLE_RATE`.
-pub fn speech(phrases: usize) -> Vec<f32> {
+fn speech(phrases: usize) -> Vec<f32> {
     let mut samples = vec![0.0; phrases * PHRASE_PERIOD_MS * SAMPLES_PER_MS];
     for phrase in samples.chunks_mut(PHRASE_PERIOD_MS * SAMPLES_PER_MS) {
         let (voice, rest) = phrase.split_at_mut(MARKER_AT_MS * SAMPLES_PER_MS);
@@ -66,7 +64,7 @@ fn marker(sample_rate: usize) -> Vec<f32> {
 
 /// Finds the best match for the marker that starts within `window_ms` of
 /// `recording` (at `SAMPLE_RATE`). Returns when it starts, in ms.
-pub fn find_marker(recording: &[f32], window_ms: std::ops::Range<usize>) -> Option<f32> {
+fn find_marker(recording: &[f32], window_ms: std::ops::Range<usize>) -> Option<f32> {
     // Searching at 8 kHz is far quicker, and still accurate to 1/8 ms.
     const STEP: usize = 6;
     let start = (window_ms.start * SAMPLES_PER_MS).min(recording.len());
