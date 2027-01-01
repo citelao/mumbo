@@ -45,6 +45,7 @@ struct RootView: View {
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
                     onSendMessage: connection.sendMessage,
+                    onSendImage: connection.sendImage,
                     onReadMessages: connection.markMessagesRead,
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
@@ -404,6 +405,7 @@ struct ConversationView: View {
     var isDeafened: Bool
 
     var onSendMessage: (String) throws -> Void
+    var onSendImage: (Data) async throws -> Void
     var onReadMessages: () -> Void
     var onDisconnect: () -> Void
     var onToggleMute: () -> Void
@@ -425,7 +427,7 @@ struct ConversationView: View {
                     NavigationLink {
                         ChatView(
                             channelName: currentChannel?.name, messages: messages,
-                            onSend: onSendMessage, onRead: onReadMessages)
+                            onSend: onSendMessage, onSendImage: onSendImage, onRead: onReadMessages)
                     } label: {
                         // Not a Label, as toolbars only draw its icon, without the overlay.
                         Image(systemName: "bubble.left.and.bubble.right")
@@ -472,5 +474,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], hasUnreadMessages: true, isMuted: false, isDeafened: false, onSendMessage: { _ in }, onReadMessages: {}, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], hasUnreadMessages: true, isMuted: false, isDeafened: false, onSendMessage: { _ in }, onSendImage: { _ in }, onReadMessages: {}, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }

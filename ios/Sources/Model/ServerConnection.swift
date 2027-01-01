@@ -132,6 +132,11 @@ final class ServerConnection {
         try openSession.sendMessage(html: xhtml(fromPlainText: text))
     }
 
+    /// Can take a few seconds, to shrink it.
+    func sendImage(_ data: Data) async throws {
+        try await openSession.sendImage(data: data)
+    }
+
     func markMessagesRead() {
         readMessageCount = messages.count
     }

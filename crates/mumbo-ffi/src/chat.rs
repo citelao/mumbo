@@ -1,8 +1,9 @@
 //! Chat messages, in a form Swift can draw.
 
-use std::time::SystemTime;
+use std::{io::Error, time::SystemTime};
 
-use mumble_messages::received::{self, Block, Span, parse_message};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use mumble_messages::{MessageLimits, prepare_image_message, received::{self, Block, Span, parse_message}};
 use mumbo_sdk::state::{ChatTextMessage, MumbleState, ServerTextMessage, TextMessage};
 
 use crate::User;
@@ -77,6 +78,17 @@ impl From<Span> for TextSpan {
     }
 }
 
+/// The message that sends a photo, shrunk to fit.
+pub(crate) fn prepare_photo(mut limits: MessageLimits, data: &[u8]) -> Result<String, Error> {
+    // With no limit, images are sent exactly as they are. Photos can say where
+    // they were taken, so use a huge limit instead: that saves a new copy,
+    // without it.
+    if limits.image_message_length == 0 {
+        limits.image_message_length = usize::MAX;
+    }
+    prepare_image_message(&limits, &format!("data:;base64,{}", STANDARD.encode(data))).map_err(Error::other)
+}
+
 /// The messages so far.
 pub(crate) struct ChatLog {
     messages: Vec<Message>,
@@ -138,6 +150,48 @@ mod tests {
 
     fn text(text: &str) -> MessageBlock {
         MessageBlock::Text { spans: vec![TextSpan { text: text.to_string(), link: None }] }
+    }
+
+    const LIMITS: MessageLimits =
+        MessageLimits { allow_html: true, message_length: 5000, image_message_length: 131072 };
+
+    /// A JPEG with a comment, which stands in for a photo's location: both are
+    /// lost when it's saved again.
+    fn photo() -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::new_rgb8(40, 30)
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .unwrap();
+        let comment = b"\xFF\xFE\x00\x0Eour location";
+        jpeg.splice(2..2, comment.iter().copied());
+        jpeg
+    }
+
+    #[test]
+    fn photos_never_say_where_they_were_taken() {
+        let contains_location = |data: &[u8]| data.windows(12).any(|w| w == b"our location");
+        assert!(contains_location(&photo()));
+        for image_message_length in [0, 131072] {
+            let message = prepare_photo(MessageLimits { image_message_length, ..LIMITS }, &photo()).unwrap();
+            let [Block::Image { file: Some(received::ImageFile { data, width: 40, height: 30 }) }] = &parse_message(&message)[..] else {
+                panic!("should be an image: {message}");
+            };
+            assert!(!contains_location(data), "limit {image_message_length}");
+        }
+    }
+
+    #[test]
+    fn says_why_a_photo_cannot_be_sent() {
+        let reason = |limits, data: &[u8]| prepare_photo(limits, data).unwrap_err().to_string();
+        assert_eq!(
+            reason(MessageLimits { image_message_length: 100, ..LIMITS }, &photo()),
+            "This image is too large to send"
+        );
+        assert_eq!(
+            reason(MessageLimits { allow_html: false, ..LIMITS }, &photo()),
+            "This server doesn't allow images"
+        );
+        assert_eq!(reason(LIMITS, b"not an image"), "Unrecognized image format");
     }
 
     fn joins(state: &mut MumbleState, session: u32, name: &str) {
