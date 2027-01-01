@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatView: View {
     /// The channel we're in, if we know yet. Only for labels: `onSend` decides where to send to.
@@ -179,6 +180,15 @@ struct MessageImage: View {
                 .accessibilityElement()
                 .accessibilityLabel("Image")
                 .accessibilityAddTraits(.isImage)
+                .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 12))
+                .contextMenu {
+                    if case .loaded(let image) = loading, let original = OriginalImage(data) {
+                        ShareLink(item: original, preview: SharePreview("Image", image: Image(uiImage: image)))
+                        Button("Copy", systemImage: "doc.on.doc") {
+                            original.copy(to: .general)
+                        }
+                    }
+                }
                 .onGeometryChange(for: Bool.self) { geometry in
                     let screen = geometry.bounds(of: .scrollView) ?? .infinite
                     return screen.insetBy(dx: 0, dy: -screen.height).intersects(CGRect(origin: .zero, size: geometry.size))
@@ -226,6 +236,34 @@ struct MessageComposer: View {
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+/// An image exactly as it was sent, for using outside the app. What we draw can be
+/// smaller, and doesn't move.
+struct OriginalImage: Transferable {
+    let data: Data
+    let type: UTType
+
+    /// `nil` if it isn't an image. Goes by the data itself, as Rust does.
+    init?(_ data: Data) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) })
+        else { return nil }
+        self.data = data
+        self.type = type
+    }
+
+    /// The types that Rust gives us. Each needs its own line, as they can't be chosen while running.
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .png, exporting: \.data).exportingCondition { $0.type == .png }
+        DataRepresentation(exportedContentType: .jpeg, exporting: \.data).exportingCondition { $0.type == .jpeg }
+        DataRepresentation(exportedContentType: .gif, exporting: \.data).exportingCondition { $0.type == .gif }
+        DataRepresentation(exportedContentType: .webP, exporting: \.data).exportingCondition { $0.type == .webP }
+    }
+
+    func copy(to pasteboard: UIPasteboard) {
+        pasteboard.setData(data, forPasteboardType: type.identifier)
     }
 }
 

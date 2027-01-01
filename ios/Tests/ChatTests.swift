@@ -190,6 +190,27 @@ struct ImageDecoderTests {
     }
 }
 
+struct OriginalImageTests {
+    private let picture = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 3))
+
+    @Test func copiesTheOriginalFile() throws {
+        let pasteboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+
+        let png = picture.pngData { _ in }
+        try #require(OriginalImage(png)).copy(to: pasteboard)
+        #expect(pasteboard.data(forPasteboardType: "public.png") == png)
+
+        let jpeg = picture.jpegData(withCompressionQuality: 0.5) { _ in }
+        try #require(OriginalImage(jpeg)).copy(to: pasteboard)
+        #expect(pasteboard.data(forPasteboardType: "public.jpeg") == jpeg)
+    }
+
+    @Test func otherFilesAreNotImages() {
+        #expect(OriginalImage(Data("nonsense".utf8)) == nil)
+    }
+}
+
 let me = Sender.user(user: user(1, isMe: true))
 let frend = Sender.user(user: user(2))
 

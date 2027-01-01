@@ -53,6 +53,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: mumbo connects to Mumble servers on your network.
         NSMicrophoneUsageDescription: mumbo sends your voice to the people in your channel.
+        # For `Save Image` in the share sheet, which closes the app without this.
+        NSPhotoLibraryAddUsageDescription: mumbo saves images from chat when you ask it to.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.citelao.mumbo
