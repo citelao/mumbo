@@ -67,6 +67,18 @@ struct ChatTests {
         await receive(message("Restarting soon", from: .server))
         #expect(model.connection?.hasUnreadMessages == true)
     }
+
+    @Test func sendsMessagesOrSaysWhyNot() async throws {
+        await model.join(login)
+        try model.connection?.sendMessage("1 < 2")
+        #expect(server.session.sent == ["1 < 2"]) // Rust escapes it
+        #expect(model.connection?.messages == []) // until it's on its way
+
+        server.session.sendError = .Failed(reason: "This message is too long to send")
+        #expect(throws: SessionError.Failed(reason: "This message is too long to send")) {
+            try model.connection?.sendMessage("too long")
+        }
+    }
 }
 
 struct SenderTests {

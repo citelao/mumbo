@@ -1,7 +1,10 @@
 import SwiftUI
 
 struct ChatView: View {
+    /// Where our messages go, if we know yet.
+    var channelName: String?
     var messages: [Message]
+    var onSend: (String) throws -> Void
     /// Called whenever the newest messages are on screen.
     var onRead: () -> Void
 
@@ -9,16 +12,22 @@ struct ChatView: View {
     /// Which message is at the bottom of the screen, as an index into `messages`. SwiftUI updates this as
     /// we scroll. If we change it ourselves, SwiftUI scrolls to that message.
     @State private var lowestMessage: Int?
+    @State private var draft = ""
+    @State private var sendError: String?
 
     var body: some View {
-        messageList
-            // During a call, iOS keeps the app running while the phone is locked or we're in another app. This
-            // view still gets new messages then, but nobody has seen them until we're `.active` again.
-            .onChange(of: scenePhase == .active ? messages.count : nil, initial: true) { _, seen in
-                if seen != nil { onRead() }
-            }
-            .navigationTitle("Chat")
-            .navigationBarTitleDisplayMode(.inline)
+        VStack(spacing: 0) {
+            messageList
+            composer
+        }
+        .onChange(of: draft) { sendError = nil }
+        // During a call, iOS keeps the app running while the phone is locked or we're in another app. This
+        // view still gets new messages then, but nobody has seen them until we're `.active` again.
+        .onChange(of: scenePhase == .active ? messages.count : nil, initial: true) { _, seen in
+            if seen != nil { onRead() }
+        }
+        .navigationTitle("Chat")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var messageList: some View {
@@ -45,13 +54,28 @@ struct ChatView: View {
         .onChange(of: messages.count) { oldCount, _ in
             // Follow new messages, unless we've scrolled up to read old ones.
             let wasAtBottom = lowestMessage == nil || lowestMessage == oldCount - 1
-            if wasAtBottom { lowestMessage = messages.indices.last }
+            if wasAtBottom || messages.last?.sender.user?.isMe == true { lowestMessage = messages.indices.last }
         }
+        .scrollDismissesKeyboard(.interactively)
         .overlay {
             if messages.isEmpty {
                 ContentUnavailableView("No Messages", systemImage: "bubble.left.and.bubble.right")
             }
         }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading) {
+            if let sendError {
+                Label("Not sent. \(sendError)", systemImage: "exclamationmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 12)
+            }
+            MessageComposer(placeholder: channelName.map { "Message \($0)" } ?? "Message", draft: $draft, onSend: send)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
     }
 
     /// Messages sent close together by one person share a single header.
@@ -62,6 +86,16 @@ struct ChatView: View {
         return !previous.sender.isSame(as: message.sender)
             || !previous.audience.isSame(as: message.audience)
             || message.time.timeIntervalSince(previous.time) > 5 * 60
+    }
+
+    /// Keeps the draft if it fails, to fix or try again.
+    private func send() {
+        do {
+            try onSend(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+            draft = ""
+        } catch {
+            sendError = error.displayMessage
+        }
     }
 }
 
@@ -126,16 +160,40 @@ struct ImagePlaceholder: View {
     }
 }
 
+struct MessageComposer: View {
+    var placeholder: String
+    @Binding var draft: String
+    var onSend: () -> Void
+
+    var body: some View {
+        HStack(alignment: .bottom) {
+            TextField(placeholder, text: $draft, axis: .vertical)
+                .lineLimit(1...5)
+                .padding(.vertical, 11)
+                .padding(.leading)
+
+            Button("Send", systemImage: "arrow.up.circle.fill", action: onSend)
+                .labelStyle(.iconOnly)
+                .font(.title)
+                .frame(width: 44, height: 44)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
 #if DEBUG
 #Preview("Chat") {
     NavigationStack {
-        ChatView(messages: Message.mocks, onRead: {})
+        ChatView(channelName: "Games", messages: Message.mocks, onSend: { _ in }, onRead: {})
     }
 }
 
 #Preview("Empty chat") {
     NavigationStack {
-        ChatView(messages: [], onRead: {})
+        ChatView(channelName: "Games", messages: [], onSend: { _ in
+            throw SessionError.Failed(reason: "This message is too long to send")
+        }, onRead: {})
     }
 }
 #endif

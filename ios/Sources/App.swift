@@ -44,6 +44,7 @@ struct RootView: View {
                     hasUnreadMessages: connection.hasUnreadMessages,
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
+                    onSendMessage: connection.sendMessage,
                     onReadMessages: connection.markMessagesRead,
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
@@ -402,10 +403,16 @@ struct ConversationView: View {
     var isMuted: Bool
     var isDeafened: Bool
 
+    var onSendMessage: (String) throws -> Void
     var onReadMessages: () -> Void
     var onDisconnect: () -> Void
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
+
+    private var currentChannel: Channel? {
+        let id = users.first(where: \.isMe)?.channelId
+        return channels.first { $0.channelId == id }
+    }
 
     var body: some View {
         NavigationStack {
@@ -416,7 +423,9 @@ struct ConversationView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink {
-                        ChatView(messages: messages, onRead: onReadMessages)
+                        ChatView(
+                            channelName: currentChannel?.name, messages: messages,
+                            onSend: onSendMessage, onRead: onReadMessages)
                     } label: {
                         // Not a Label, as toolbars only draw its icon, without the overlay.
                         Image(systemName: "bubble.left.and.bubble.right")
@@ -463,5 +472,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], hasUnreadMessages: true, isMuted: false, isDeafened: false, onReadMessages: {}, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], hasUnreadMessages: true, isMuted: false, isDeafened: false, onSendMessage: { _ in }, onReadMessages: {}, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }
