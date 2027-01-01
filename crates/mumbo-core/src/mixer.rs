@@ -215,6 +215,14 @@ impl Mixer {
         })
     }
 
+    /// Forgets voices that arrived while nothing was playing, or they'd play late.
+    pub fn skip_missed(&mut self) {
+        while self.packets.try_recv().is_ok() {}
+        for speaker in self.speakers.values_mut() {
+            speaker.neteq.flush();
+        }
+    }
+
     pub fn next_frame(&mut self) -> Result<Option<[i16; MIX_FRAME_SAMPLES]>, Error> {
         // Apply any pending volume adjustments before processing new packets.
         if self.volume_adjustments.has_changed().unwrap_or(false) {
@@ -496,6 +504,32 @@ mod tests {
         // which side of the halfway point it lands.
         let ratio = tone_energy(&mut mixer, 50) / tone_energy(&mut unadjusted, 50);
         assert!(ratio > 0.6, "energy ratio was {ratio}");
+    }
+
+    #[test]
+    fn mixer_can_skip_voices_that_arrived_during_a_break() {
+        let (sender, receiver) = tokio::sync::mpsc::channel(64);
+        let mut mixer = Mixer::new(receiver, no_volume_adjustments(), call_already_over());
+        let talk = || {
+            for packet in tone_packets(440.0, 0.5, 25) {
+                sender.try_send(audio_packet(7, packet)).unwrap();
+            }
+        };
+        let listen = |mixer: &mut Mixer, frames: usize| -> f32 {
+            (0..frames)
+                .map(|_| energy(&mixer.next_frame().unwrap().expect("still connected")))
+                .sum()
+        };
+
+        // Some have reached the speaker's buffer, and some are still waiting.
+        talk();
+        listen(&mut mixer, 5);
+        talk();
+        mixer.skip_missed();
+        assert_eq!(listen(&mut mixer, 50), 0.0);
+
+        talk();
+        assert!(listen(&mut mixer, 50) > 500.0, "should hear new voices");
     }
 
     #[test]

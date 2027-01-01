@@ -273,6 +273,11 @@ impl Session {
         Ok(frame.map(|f| f.to_vec()))
     }
 
+    /// Call this before playing again after a break, or old voices would play late.
+    pub fn skip_missed_audio(&self) {
+        self.mixer.lock().unwrap().skip_missed();
+    }
+
     /// Sends the next 10 ms from the microphone (48 kHz, mono, -1.0 to 1.0).
     ///
     /// Call this with silence too: it works out when we're talking, and sends

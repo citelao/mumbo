@@ -47,6 +47,12 @@ final class ServerConnection {
     private(set) var isSelfMuted: Bool = false
     private(set) var isSelfDeafened: Bool = false
 
+    /// Whether another call has interrupted this one.
+    private(set) var isOnHold = false
+
+    /// Set when we try to unmute without permission to use the microphone.
+    var needsMicrophone = false
+
     /// Why the connection ended, once it has.
     private(set) var endReason: String?
 
@@ -64,11 +70,15 @@ final class ServerConnection {
     private var leaving: Task<Void, Never>?
 
     private var systemCall: SystemCall?
+    private let canSpeak: Bool
+    private var isAudioOn = false // iOS decides; playing without it fails
 
     private init(serverName: String,
         systemCall: SystemCall?,
+        canSpeak: Bool,
         makePlayer: @escaping MakePlayer) {
         self.serverName = serverName
+        self.canSpeak = canSpeak
         self.systemCall = systemCall
         self.makePlayer = makePlayer
     }
@@ -77,7 +87,8 @@ final class ServerConnection {
         _ login: ServerLogin, with openSession: OpenSession, makePlayer: @escaping MakePlayer, systemCall: SystemCall,
         canSpeak: Bool
     ) async throws -> ServerConnection {
-        let connection = ServerConnection(serverName: login.server, systemCall: systemCall, makePlayer: makePlayer)
+        let connection = ServerConnection(
+            serverName: login.server, systemCall: systemCall, canSpeak: canSpeak, makePlayer: makePlayer)
         do {
             let session = try await openSession(login, Listener(connection))
             connection.session = session
@@ -102,11 +113,25 @@ final class ServerConnection {
 
     func toggleMute() {
         do {
-            try session?.setSelfMute(mute: !isSelfMuted)
+            try setMuted(!isSelfMuted)
         } catch {
             Self.logger.error("Couldn't change mute: \(error, privacy: .public)")
         }
         refresh() // rather than wait for the server to confirm
+    }
+
+    private func setMuted(_ muted: Bool) throws {
+        // Without the microphone, we'd look unmuted but nobody would hear us. So stay muted, and say why.
+        if !muted, !canSpeak {
+            needsMicrophone = true
+            throw SessionError.Failed(reason: "mumbo isn't allowed to use the microphone")
+        }
+        try session?.setSelfMute(mute: muted)
+    }
+
+    /// Asks iOS to come back to this call, putting any other on hold.
+    func resume() {
+        systemCall?.resume()
     }
 
     func toggleDeafen() {
@@ -138,7 +163,7 @@ final class ServerConnection {
     }
 
     private func startPlayer() {
-        guard let mumbleSession = self.session, leaving == nil else { return }
+        guard let mumbleSession = self.session, leaving == nil, isAudioOn else { return }
 
         voicePlayer?.stop() // we start again after a phone call, or when headphones come or go
         let player = makePlayer(
@@ -153,6 +178,7 @@ final class ServerConnection {
                 }
             })
         self.voicePlayer = player
+        mumbleSession.skipMissedAudio()
         do {
             try player.start()
         } catch {
@@ -202,6 +228,7 @@ extension ServerConnection : SystemCallDelegate {
     }
 
     func callAudioStarted(session: AVAudioSession) {
+        isAudioOn = true
         startPlayer()
 
         // The audio also starts again after a phone call, but we only joined once.
@@ -211,9 +238,19 @@ extension ServerConnection : SystemCallDelegate {
         }
     }
 
+    func callAudioStopped() {
+        isAudioOn = false
+        voicePlayer?.stop()
+    }
+
+    /// iOS also turns the audio off and on again, so this only needs to remember why.
+    func callHeld(_ held: Bool) {
+        isOnHold = held
+    }
+
     func callMuted(_ muted: Bool) throws {
         guard muted != isSelfMuted else { return } // don't double-call
-        try session?.setSelfMute(mute: muted)
+        try setMuted(muted)
         refresh()
     }
 

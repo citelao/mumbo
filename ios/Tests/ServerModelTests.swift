@@ -161,9 +161,9 @@ struct ServerModelTests {
         var me = user(1, isMe: true)
         me.mute = true
         server.session.fakeUsers = [me]
-        server.canSpeak = false // so we join muted
         await model.join(login)
 
+        model.connection?.toggleMute()
         model.connection?.toggleMute()
         await deliverEvents()
         #expect(model.connection?.isSelfMuted == false)
@@ -466,5 +466,7 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     func channels() -> [Channel] { [Channel(channelId: 0, parent: nil, name: "Root", description: "")] }
     func disconnect() { isDisconnected = true }
     func nextAudio() throws -> [Int16]? { try voices.nextAudio() }
+    private(set) var skips = 0
+    func skipMissedAudio() { skips += 1 }
     func sendAudio(samples: [Float]) throws {}
 }

@@ -80,6 +80,77 @@ struct SystemCallTests {
         #expect(phone.call?.isConnected == true)
     }
 
+    // MARK: Phone calls
+
+    @Test func aPhoneCallPausesThisOneUntilWeResume() async {
+        await model.join(login)
+        #expect(phone.call?.canBeHeld == true)
+
+        await phone.answerPhoneCall()
+        #expect(model.connection?.isOnHold == true)
+        #expect(!server.isPlaying)
+        #expect(!server.session.isDisconnected)
+
+        model.connection?.resume()
+        await deliverEvents()
+        #expect(model.connection?.isOnHold == false)
+        #expect(server.players.map(\.isPlaying) == [false, true])
+        #expect(server.players.map(\.sounds) == [[.join], []])
+        #expect(server.session.skips == 2) // or we'd hear what we missed
+    }
+
+    /// iOS gave the audio to the phone call, so playing would fail and make us leave.
+    @Test func headphonesComingDuringAPhoneCallPlaysNothing() async {
+        await model.join(login)
+        await phone.answerPhoneCall()
+        server.players[0].onOutputChange()
+        await deliverEvents()
+        #expect(server.players.count == 1)
+        #expect(model.connection?.isOnHold == true)
+    }
+
+    @Test func canLeaveDuringAPhoneCall() async {
+        await model.join(login)
+        await phone.answerPhoneCall()
+        model.disconnect()
+        await deliverEvents()
+        #expect(hasLeft)
+    }
+
+    // MARK: Without a microphone
+
+    @Test func unmutingWithoutAMicrophoneExplainsAndStaysMuted() async {
+        server.canSpeak = false
+        await model.join(login)
+        #expect(model.connection?.needsMicrophone == false)
+
+        model.connection?.toggleMute()
+        await deliverEvents()
+        #expect(model.connection?.needsMicrophone == true)
+        #expect(server.session.mutes.isEmpty)
+        expectMuted(true)
+    }
+
+    @Test func unmutingFromTheCallScreenWithoutAMicrophoneExplainsToo() async {
+        server.canSpeak = false
+        await model.join(login)
+        await phone.tapMute(false)
+        #expect(model.connection?.needsMicrophone == true)
+        #expect(server.session.mutes.isEmpty)
+        #expect(model.connection?.isSelfMuted == true)
+        #expect(phone.muteTap?.hasFailed == true) // so iOS puts its button back
+    }
+
+    @Test func canStillDeafenWithoutAMicrophone() async {
+        server.canSpeak = false
+        await model.join(login)
+        model.connection?.toggleDeafen()
+        model.connection?.toggleDeafen()
+        #expect(model.connection?.isSelfDeafened == false)
+        #expect(model.connection?.needsMicrophone == false)
+        expectMuted(true)
+    }
+
     // MARK: Starting
 
     @Test func joiningStartsACall() async {
@@ -462,6 +533,8 @@ private final class FakeDelegate: SystemCallDelegate {
 
     func callStarted() throws { if let startError { throw startError } }
     func callAudioStarted(session: AVAudioSession) {}
+    func callAudioStopped() {}
+    func callHeld(_ held: Bool) {}
     func callMuted(_ muted: Bool) throws {}
     func callEnded() { ends += 1 }
 }

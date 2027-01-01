@@ -11,11 +11,18 @@ final class FakePhone {
         var isConnected = false
         /// What the call screen's mute button shows.
         var isMuted = false
+        /// Otherwise, answering a phone call would have to end it.
+        var canBeHeld = false
     }
 
     final class EndTap: CXEndCallAction {
         private(set) var isFulfilled = false
         override func fulfill() { isFulfilled = true }
+    }
+
+    final class MuteTap: CXSetMutedCallAction {
+        private(set) var hasFailed = false
+        override func fail() { hasFailed = true }
     }
 
     let systemCall: SystemCall
@@ -26,6 +33,8 @@ final class FakePhone {
     private(set) var call: Call?
     /// The last tap on End. iOS turns the audio off once we fulfill it.
     private(set) var endTap: EndTap?
+    /// The last tap on the call screen's mute button.
+    private(set) var muteTap: MuteTap?
     /// Every request the app made, oldest first.
     private(set) var requests: [CXAction] = []
     /// Refuses requests by throwing.
@@ -55,13 +64,24 @@ final class FakePhone {
     func tapMute(_ muted: Bool) async {
         guard let id = call?.id else { return }
         call?.isMuted = muted
-        systemCall.provider(provider, perform: CXSetMutedCallAction(call: id, muted: muted))
+        let action = MuteTap(call: id, muted: muted)
+        muteTap = action
+        systemCall.provider(provider, perform: action)
+        if action.hasFailed { call?.isMuted = !muted }
         await deliverEvents()
     }
 
     /// As at the start of a call, and again when a phone call that interrupted it ends.
     func activateAudio() async {
         systemCall.provider(provider, didActivate: .sharedInstance())
+        await deliverEvents()
+    }
+
+    /// Someone phones, and we choose "Hold & Accept".
+    func answerPhoneCall() async {
+        guard let id = call?.id else { return }
+        systemCall.provider(provider, perform: CXSetHeldCallAction(call: id, onHold: true))
+        systemCall.provider(provider, didDeactivate: .sharedInstance())
         await deliverEvents()
     }
 
@@ -117,6 +137,9 @@ final class FakePhone {
         case let action as CXSetMutedCallAction:
             call?.isMuted = action.isMuted
             systemCall.provider(provider, perform: action)
+        case let action as CXSetHeldCallAction:
+            systemCall.provider(provider, perform: action)
+            if !action.isOnHold { systemCall.provider(provider, didActivate: .sharedInstance()) }
         case let action as CXEndCallAction:
             systemCall.provider(provider, perform: action)
         default: break
@@ -125,6 +148,10 @@ final class FakePhone {
 
     fileprivate func connected(_ id: UUID) {
         if call?.id == id { call?.isConnected = true }
+    }
+
+    fileprivate func updated(_ id: UUID, _ update: CXCallUpdate) {
+        if call?.id == id { call?.canBeHeld = update.supportsHolding }
     }
 
     fileprivate func ended(_ id: UUID) {
@@ -138,6 +165,10 @@ final class FakePhone {
 
         override func reportOutgoingCall(with id: UUID, connectedAt date: Date?) {
             MainActor.assumeIsolated { phone?.connected(id) }
+        }
+
+        override func reportCall(with id: UUID, updated update: CXCallUpdate) {
+            MainActor.assumeIsolated { phone?.updated(id, update) }
         }
 
         override func reportCall(with id: UUID, endedAt date: Date?, reason: CXCallEndedReason) {
