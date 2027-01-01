@@ -87,21 +87,27 @@ impl PacketClock {
             // Clients can restart their frame numbers between turns, so only our
             // own clock knows how long they were quiet. Numbers from before the
             // turn began mean they restarted without ending it.
-            Some(last) if last.is_over || packet.frame_number < last.first_frame => {
-                let silence = (now - last.last_arrived).min(Self::MAX_SILENCE);
+            Some(previous_turn)
+                if previous_turn.is_over || packet.frame_number < previous_turn.first_frame =>
+            {
+                let silence = (now - previous_turn.last_arrived).min(Self::MAX_SILENCE);
                 let samples = silence.as_millis() as u32 * (OUTPUT_SAMPLE_RATE / 1000);
-                new_turn(last.last_timestamp.wrapping_add(samples))
+                new_turn(previous_turn.last_timestamp.wrapping_add(samples))
             }
             Some(turn) => turn,
         };
 
         let frames = (packet.frame_number - turn.first_frame) as u32;
-        turn.last_timestamp = turn
+        let timestamp = turn
             .first_timestamp
             .wrapping_add(frames.wrapping_mul(Self::FRAME_SAMPLES));
+        turn.last_timestamp = timestamp;
         turn.last_arrived = now;
+        // This packet is still part of the turn. The next one starts a new turn.
         turn.is_over = packet.is_terminator;
-        self.turn.insert(turn).last_timestamp
+        self.turn = Some(turn);
+
+        timestamp
     }
 }
 
