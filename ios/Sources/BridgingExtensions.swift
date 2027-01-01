@@ -1,3 +1,5 @@
+import Foundation
+
 extension User: Identifiable {
     public var id: UInt32 { session }
 }
@@ -67,5 +69,32 @@ extension Audience {
             recipients.map(\.session) == others.map(\.session)
         default: self == other
         }
+    }
+}
+
+extension Message {
+    /// What to draw, from top to bottom.
+    enum Part {
+        case text(AttributedString)
+        case image
+    }
+
+    var parts: [Part] {
+        var parts: [Part] = []
+        for piece in pieces {
+            switch piece {
+            case .text(let text, let link):
+                var new = AttributedString(text)
+                new.link = link.flatMap { URL(string: $0) }
+                if case .text(let previous) = parts.last {
+                    parts[parts.count - 1] = .text(previous + new)
+                } else {
+                    parts.append(.text(new))
+                }
+            case .image:
+                parts.append(.image)
+            }
+        }
+        return parts
     }
 }

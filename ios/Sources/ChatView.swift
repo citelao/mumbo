@@ -59,8 +59,8 @@ struct MessageRow: View {
                 .padding(.top, 12)
             }
 
-            ForEach(Array(message.pieces.enumerated()), id: \.offset) { _, piece in
-                switch piece {
+            ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+                switch part {
                 case .text(let text):
                     Text(text)
                         .foregroundStyle(message.sender == .server ? .secondary : .primary)

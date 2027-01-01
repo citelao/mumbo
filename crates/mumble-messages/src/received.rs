@@ -10,7 +10,11 @@ use scraper::{Html, Node, node::Element};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
-    Text { text: String },
+    Text {
+        text: String,
+        /// Always http, https or mailto.
+        link: Option<String>,
+    },
     /// An image, which we can't show yet.
     Image,
 }
@@ -86,6 +90,8 @@ fn is_preformatted(element: &Element) -> bool {
 #[derive(Default)]
 struct Reader {
     pieces: Vec<Piece>,
+    /// Where the link we're in goes.
+    link: Option<String>,
     /// How many hidden elements we're in.
     hidden: usize,
     /// How many preformatted elements we're in.
@@ -104,6 +110,7 @@ impl Reader {
         match element.name.local {
             _ if is_hidden(element) => self.hidden += 1,
             _ if is_preformatted(element) => self.pre += 1,
+            local_name!("a") => self.link = element.attr("href").and_then(allowed_link),
             local_name!("br") => self.newlines += 1,
             local_name!("td") | local_name!("th") => self.space = true,
             local_name!("img") => {
@@ -122,6 +129,7 @@ impl Reader {
         match element.name.local {
             _ if is_hidden(element) => self.hidden -= 1,
             _ if is_preformatted(element) => self.pre -= 1,
+            local_name!("a") => self.link = None, // links can't be inside each other
             _ => {}
         }
     }
@@ -152,18 +160,36 @@ impl Reader {
         }
         let newlines = std::mem::take(&mut self.newlines);
         let space = std::mem::take(&mut self.space);
-        if let Some(Piece::Text { text }) = self.pieces.last_mut() {
+        // Nothing to separate at the start, or after an image.
+        if let Some(Piece::Text { link, .. }) = self.pieces.last() {
+            // The gap before or after a link isn't part of it.
+            let link = if *link == self.link { link.clone() } else { None };
             if newlines > 0 {
-                text.push_str(&"\n".repeat(newlines));
+                self.push(&"\n".repeat(newlines), link);
             } else if space {
-                text.push(' ');
+                self.push(" ", link);
             }
-            text.push_str(new);
-        } else {
-            // Nothing to separate at the start, or after an image.
-            self.pieces.push(Piece::Text { text: new.to_string() });
+        }
+        self.push(new, self.link.clone());
+    }
+
+    fn push(&mut self, new: &str, new_link: Option<String>) {
+        match self.pieces.last_mut() {
+            Some(Piece::Text { text, link }) if *link == new_link => text.push_str(new),
+            _ => self.pieces.push(Piece::Text { text: new.to_string(), link: new_link }),
         }
     }
+}
+
+/// The same links as on desktop (`openChatLink`). Others could run something,
+/// or open another app.
+fn allowed_link(href: &str) -> Option<String> {
+    let href = href.trim();
+    let lowercase = href.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lowercase.starts_with(scheme))
+        .then(|| href.to_string())
 }
 
 #[cfg(test)]
@@ -171,7 +197,11 @@ mod tests {
     use super::*;
 
     fn text(text: &str) -> Piece {
-        Piece::Text { text: text.to_string() }
+        Piece::Text { text: text.to_string(), link: None }
+    }
+
+    fn link(text: &str, url: &str) -> Piece {
+        Piece::Text { text: text.to_string(), link: Some(url.to_string()) }
     }
 
     #[test]
@@ -190,7 +220,6 @@ mod tests {
             ("<table><caption>one</caption><tr><td>two</td><td>three</td></tr></table>", "one\ntwo three"),
             ("<xmp>a  <b></xmp>c", "a  <b>\nc"),
             ("<textarea>one</textarea><datalist>two</datalist>", "one"),
-            (r#"see <a href="https://example.com">this <b>page</b></a>."#, "see this page."),
         ] {
             assert_eq!(parse_message(html), [text(shown)], "{html}");
         }
@@ -205,6 +234,31 @@ mod tests {
         let html = r#"<!DOCTYPE HTML><html><head><title>t</title><style type="text/css">p { color: red; }</style></head>
             <body><p style="margin: 0">hi<script>alert("<b>no</b>")</script> there</p></body></html>"#;
         assert_eq!(parse_message(html), [text("hi there")]);
+    }
+
+    #[test]
+    fn keeps_links_to_websites_and_email() {
+        assert_eq!(
+            parse_message(r#"see <a href="https://example.com/?a=1&amp;b=2">this <b>page</b></a> or <a href="MAILTO:a@example.com">ask</a>"#),
+            [
+                text("see "),
+                link("this page", "https://example.com/?a=1&b=2"),
+                text(" or "),
+                link("ask", "MAILTO:a@example.com"),
+            ]
+        );
+    }
+
+    #[test]
+    fn other_links_are_just_text() {
+        for href in [
+            "javascript:alert(1)", " JavaScript:alert(1)", "java\nscript:alert(1)", "&#106;avascript:alert(1)",
+            "file:///etc/passwd", "tel:123", "mumble://example.com", "//example.com", "/path", "",
+            "data:text/html,https://example.com",
+        ] {
+            assert_eq!(parse_message(&format!(r#"<a href="{href}">x</a>"#)), [text("x")], "{href}");
+        }
+        assert_eq!(parse_message("<a>x</a>"), [text("x")]);
     }
 
     #[test]

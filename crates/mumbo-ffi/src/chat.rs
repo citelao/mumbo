@@ -34,10 +34,15 @@ pub enum Audience {
     Direct { recipients: Vec<User> },
 }
 
-/// Part of a message. Each goes on its own line.
+/// Part of a message. Text and links follow on from each other; images go on
+/// their own lines.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum MessagePiece {
-    Text { text: String },
+    Text {
+        text: String,
+        /// Always http, https or mailto.
+        link: Option<String>,
+    },
     /// An image, which we can't show yet.
     Image,
 }
@@ -45,7 +50,7 @@ pub enum MessagePiece {
 impl From<Piece> for MessagePiece {
     fn from(piece: Piece) -> Self {
         match piece {
-            Piece::Text { text } => Self::Text { text },
+            Piece::Text { text, link } => Self::Text { text, link },
             Piece::Image => Self::Image,
         }
     }
@@ -162,7 +167,7 @@ mod tests {
         let messages = ChatLog::new(&joined("<b>Welcome!</b>")).messages_after(0);
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].sender, Sender::Server);
-        assert_eq!(messages[0].pieces, [MessagePiece::Text { text: "Welcome!".to_string() }]);
+        assert_eq!(messages[0].pieces, [MessagePiece::Text { text: "Welcome!".to_string(), link: None }]);
 
         assert_eq!(ChatLog::new(&joined("")).messages_after(0), []);
     }

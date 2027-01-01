@@ -32,29 +32,30 @@ extension Message {
 
         return [
             Message(time: ago(42), sender: .server, audience: .channel, pieces: [
-                .text(text: "Welcome to Friday Game Night! Be nice.")
+                .text(text: "Welcome to Friday Game Night! Be nice.", link: nil)
             ]),
             Message(time: ago(30), sender: frend, audience: .channel, pieces: [
-                .text(text: "anyone on tonight?")
+                .text(text: "anyone on tonight?", link: nil)
             ]),
             Message(time: ago(29), sender: frend, audience: .channel, pieces: [
-                .text(text: "I have an hour, maybe two if I skip dinner, which I am strongly considering")
+                .text(text: "I have an hour, maybe two if I skip dinner, which I am strongly considering", link: nil)
             ]),
             Message(time: ago(27), sender: me, audience: .channel, pieces: [
-                .text(text: "yes! give me ten minutes")
+                .text(text: "yes! give me ten minutes", link: nil)
             ]),
             Message(time: ago(12), sender: quietFrend, audience: .channel, pieces: [
-                .text(text: "my mic is broken so I'm just typing"),
+                .text(text: "my mic is broken so I'm just typing", link: nil),
                 .image
             ]),
             Message(time: ago(5), sender: .user(user: User.mocks[4]), audience: .direct(recipients: [User.mocks[0]]), pieces: [
-                .text(text: "psst, come to Team A")
+                .text(text: "psst, come to Team A", link: nil)
             ]),
             Message(time: ago(4), sender: me, audience: .direct(recipients: [User.mocks[4], User.mocks[5]]), pieces: [
-                .text(text: "in a minute")
+                .text(text: "in a minute", link: nil)
             ]),
             Message(time: ago(1), sender: frend, audience: .channel, pieces: [
-                .text(text: "new version is out: mumble.info")
+                .text(text: "new version is out: ", link: nil),
+                .text(text: "mumble.info", link: "https://www.mumble.info")
             ])
         ]
     }
