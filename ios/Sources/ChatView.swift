@@ -55,11 +55,26 @@ struct MessageRow: View {
                 .padding(.top, 12)
             }
 
-            Text(message.text)
-                .foregroundStyle(message.sender == .server ? .secondary : .primary)
-                .textSelection(.enabled)
+            ForEach(Array(message.pieces.enumerated()), id: \.offset) { _, piece in
+                switch piece {
+                case .text(let text):
+                    Text(text)
+                        .foregroundStyle(message.sender == .server ? .secondary : .primary)
+                        .textSelection(.enabled)
+                case .hiddenImage:
+                    HiddenImage()
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct HiddenImage: View {
+    var body: some View {
+        Label("This image can't be shown", systemImage: "photo.badge.exclamationmark")
+            .font(.callout)
+            .foregroundStyle(.secondary)
     }
 }
 

@@ -73,5 +73,5 @@ struct SenderTests {
 let frend = Sender.user(user: user(2))
 
 func message(_ text: String, from sender: Sender = frend) -> Message {
-    Message(time: .now, sender: sender, text: text)
+    Message(time: .now, sender: sender, pieces: [.text(text: text)])
 }

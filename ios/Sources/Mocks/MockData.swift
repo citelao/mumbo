@@ -31,12 +31,25 @@ extension Message {
         let quietFrend = Sender.user(user: User.mocks[2])
 
         return [
-            Message(time: ago(42), sender: .server, text: "Welcome to Friday Game Night! Be nice."),
-            Message(time: ago(30), sender: frend, text: "anyone on tonight?"),
-            Message(time: ago(29), sender: frend, text: "I have an hour, maybe two if I skip dinner, which I am strongly considering"),
-            Message(time: ago(27), sender: me, text: "yes! give me ten minutes"),
-            Message(time: ago(12), sender: quietFrend, text: "my mic is broken so I'm just typing"),
-            Message(time: ago(1), sender: frend, text: "new version is out: mumble.info")
+            Message(time: ago(42), sender: .server, pieces: [
+                .text(text: "Welcome to Friday Game Night! Be nice.")
+            ]),
+            Message(time: ago(30), sender: frend, pieces: [
+                .text(text: "anyone on tonight?")
+            ]),
+            Message(time: ago(29), sender: frend, pieces: [
+                .text(text: "I have an hour, maybe two if I skip dinner, which I am strongly considering")
+            ]),
+            Message(time: ago(27), sender: me, pieces: [
+                .text(text: "yes! give me ten minutes")
+            ]),
+            Message(time: ago(12), sender: quietFrend, pieces: [
+                .text(text: "my mic is broken so I'm just typing"),
+                .hiddenImage
+            ]),
+            Message(time: ago(1), sender: frend, pieces: [
+                .text(text: "new version is out: mumble.info")
+            ])
         ]
     }
 }
