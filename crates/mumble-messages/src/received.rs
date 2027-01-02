@@ -5,6 +5,7 @@
 //! scripts, applies styles or loads anything.
 
 use ego_tree::iter::Edge;
+use html5ever::local_name;
 use scraper::{Html, Node, node::Element};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -36,14 +37,22 @@ pub fn parse_message(html: &str) -> Vec<Piece> {
     reader.pieces
 }
 
+/// Whether an element has one of these names. `local_name!` only knows real HTML
+/// names, so a typo won't compile.
+macro_rules! is_any {
+    ($element:expr, $($name:tt)|+) => {
+        matches!($element.name.local, $(local_name!($name))|+)
+    };
+}
+
 // How browsers show each element, from the HTML standard's default stylesheet:
 // https://html.spec.whatwg.org/multipage/rendering.html. We treat anything else
 // as part of the line it's in, so we'd still show its text.
 
 /// `display: none`.
 fn is_hidden(element: &Element) -> bool {
-    matches!(
-        element.name(),
+    is_any!(
+        element,
         "area" | "base" | "basefont" | "datalist" | "head" | "link" | "meta" | "noembed" | "noframes" | "param" | "rp"
             | "script" | "style" | "template" | "title"
             // Only if scripts can run, but the parser assumes they can.
@@ -53,8 +62,8 @@ fn is_hidden(element: &Element) -> bool {
 
 /// `display: block`, or another value that starts a new line.
 fn is_block(element: &Element) -> bool {
-    is_preformatted(element) || matches!(
-        element.name(),
+    is_preformatted(element) || is_any!(
+        element,
         // The page and flow content
         "html" | "body" | "address" | "blockquote" | "center" | "dialog" | "div" | "figure" | "figcaption" | "footer"
             | "form" | "header" | "hr" | "legend" | "main" | "p" | "search"
@@ -71,7 +80,7 @@ fn is_block(element: &Element) -> bool {
 
 /// `white-space: pre`, where spaces and line breaks count.
 fn is_preformatted(element: &Element) -> bool {
-    matches!(element.name(), "listing" | "plaintext" | "pre" | "xmp")
+    is_any!(element, "listing" | "plaintext" | "pre" | "xmp")
 }
 
 #[derive(Default)]
@@ -92,12 +101,12 @@ impl Reader {
         if is_block(element) {
             self.newlines = self.newlines.max(1);
         }
-        match element.name() {
+        match element.name.local {
             _ if is_hidden(element) => self.hidden += 1,
             _ if is_preformatted(element) => self.pre += 1,
-            "br" => self.newlines += 1,
-            "td" | "th" => self.space = true,
-            "img" => {
+            local_name!("br") => self.newlines += 1,
+            local_name!("td") | local_name!("th") => self.space = true,
+            local_name!("img") => {
                 self.pieces.push(Piece::Image);
                 self.newlines = 0; // images get a line of their own anyway
                 self.space = false;
@@ -110,7 +119,7 @@ impl Reader {
         if is_block(element) {
             self.newlines = self.newlines.max(1);
         }
-        match element.name() {
+        match element.name.local {
             _ if is_hidden(element) => self.hidden -= 1,
             _ if is_preformatted(element) => self.pre -= 1,
             _ => {}

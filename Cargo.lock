@@ -2991,6 +2991,7 @@ dependencies = [
  "base64 0.23.1",
  "data-url",
  "ego-tree",
+ "html5ever",
  "image",
  "log",
  "mumbo-sdk",

@@ -10,6 +10,7 @@ repository = "https://github.com/citelao/mumbo"
 base64 = "0.23.1"
 data-url = "0.3.2"
 ego-tree = "0.11.0"
+html5ever = "0.39.0" # the version scraper uses, for its element names
 image = "0.25.10"
 log = "0.4.34"
 mumbo-sdk.workspace = true
