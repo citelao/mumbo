@@ -37,6 +37,7 @@ enum Screenshot: String, View {
                 isMuted: false,
                 isDeafened: false,
                 onSendMessage: { _ in },
+                onSendImage: { _ in },
                 onReadMessages: {},
                 onDisconnect: {},
                 onToggleMute: {},

@@ -80,6 +80,17 @@ struct ChatTests {
             try model.connection?.sendMessage("too long")
         }
     }
+
+    @Test func sendsImagesOrSaysWhyNot() async throws {
+        await model.join(login)
+        try await model.connection?.sendImage(Data([1]))
+        #expect(server.session.sentImages == [Data([1])])
+
+        server.session.sendError = .Failed(reason: "This image is too large to send")
+        await #expect(throws: SessionError.Failed(reason: "This image is too large to send")) {
+            try await model.connection?.sendImage(Data([2]))
+        }
+    }
 }
 
 struct XHTMLTests {

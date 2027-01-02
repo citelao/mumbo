@@ -477,6 +477,11 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
         if let sendError { throw sendError }
         sent.append(html)
     }
+    private(set) var sentImages: [Data] = []
+    func sendImage(data: Data) async throws {
+        if let sendError { throw sendError }
+        sentImages.append(data)
+    }
     func disconnect() { isDisconnected = true }
     func nextAudio() throws -> [Int16]? { try voices.nextAudio() }
     func sendAudio(samples: [Float]) throws {}

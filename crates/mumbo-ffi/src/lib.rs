@@ -335,6 +335,24 @@ impl Session {
         Ok(())
     }
 
+    /// Shrinks a picture (PNG, JPEG, GIF or WebP) to fit the server's limit,
+    /// then sends it to the channel we were in when you called this. Fails like
+    /// `send_message`, or if the picture can't be read or made small enough.
+    pub async fn send_image(&self, data: Vec<u8>) -> Result<(), SessionError> {
+        let (limits, channel) = {
+            let state = self.client.state();
+            let state = state.lock().unwrap();
+            let me = state.current_user().ok_or(MumbleConnectionError::Disconnected)?;
+            (MessageLimits::from_state(&state), me.channel_id)
+        };
+        // Shrinking can take seconds, so it gets a thread of its own.
+        let message = tokio::task::spawn_blocking(move || chat::prepare_photo(limits, &data))
+            .await
+            .map_err(Error::other)??;
+        self.client.send_channel_message(message, Some(channel))?;
+        Ok(())
+    }
+
     /// Whether we asked to be muted, directly or by deafening. The server may
     /// not have confirmed it yet.
     pub fn is_self_muted(&self) -> bool {
@@ -601,7 +619,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738, or MUMBLE_PORT"]
-    async fn others_get_our_messages() {
+    async fn others_get_our_messages_and_images() {
         let _turn = DEV_SERVER.lock().await;
         let (us, our_name) = connect_to_chat("us").await;
         let (them, _) = connect_to_chat("them").await;
@@ -625,6 +643,22 @@ mod tests {
                 }]
             );
         }
+
+        // Noise, so it has to shrink to fit.
+        let mut seed = 1u32;
+        let noise = image::RgbImage::from_fn(1200, 900, |_, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgb([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8])
+        });
+        let mut png = Vec::new();
+        noise.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let count = them.messages_after(0).len();
+        us.send_image(png.clone()).await.unwrap();
+        let message = next_message(&them, count, &our_name).await;
+        let [chat::MessageBlock::Image { file: Some(chat::ImageFile { data, .. }) }] = &message.blocks[..] else {
+            panic!("should be one image: {:?}", message.blocks.len());
+        };
+        assert!(data.len() < 131072 && data.len() < png.len(), "{} bytes", data.len());
 
         let error = us.send_message("a".repeat(5001)).unwrap_err();
         assert_eq!(error.to_string(), "This message is too long to send");

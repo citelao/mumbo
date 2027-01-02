@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -6,6 +7,7 @@ struct ChatView: View {
     var channelName: String?
     var messages: [Message]
     var onSend: (String) throws -> Void
+    var onSendImage: (Data) async throws -> Void
     /// Called whenever the newest messages are on screen.
     var onRead: () -> Void
 
@@ -14,6 +16,7 @@ struct ChatView: View {
     /// we scroll. If we change it ourselves, SwiftUI scrolls to that message.
     @State private var lowestMessage: Int?
     @State private var draft = ""
+    @State private var isSendingImage = false
     @State private var sendError: String?
 
     var body: some View {
@@ -73,7 +76,9 @@ struct ChatView: View {
                     .foregroundStyle(.red)
                     .padding(.horizontal, 12)
             }
-            MessageComposer(placeholder: channelName.map { "Message \($0)" } ?? "Message", draft: $draft, onSend: send)
+            MessageComposer(
+                placeholder: channelName.map { "Message \($0)" } ?? "Message", draft: $draft, isSendingImage: isSendingImage,
+                onSend: send, onPickPhoto: { photo in Task { await send(photo) } })
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -94,6 +99,20 @@ struct ChatView: View {
         do {
             try onSend(draft.trimmingCharacters(in: .whitespacesAndNewlines))
             draft = ""
+        } catch {
+            sendError = error.displayMessage
+        }
+    }
+
+    private func send(_ photo: PhotosPickerItem) async {
+        isSendingImage = true
+        defer { isSendingImage = false }
+        sendError = nil
+        do {
+            guard let data = try await photo.loadTransferable(type: Data.self) else {
+                throw SessionError.Failed(reason: "This photo can't be read")
+            }
+            try await onSendImage(data)
         } catch {
             sendError = error.displayMessage
         }
@@ -220,14 +239,34 @@ struct ImagePlaceholder: View {
 struct MessageComposer: View {
     var placeholder: String
     @Binding var draft: String
+    var isSendingImage: Bool
     var onSend: () -> Void
+    var onPickPhoto: (PhotosPickerItem) -> Void
+
+    @State private var photo: PhotosPickerItem?
 
     var body: some View {
         HStack(alignment: .bottom) {
+            // iPhone photos are often HEIC, which we can't read, so ask for a compatible type like JPEG.
+            PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .compatible) {
+                if isSendingImage {
+                    ProgressView()
+                } else {
+                    Label("Add image", systemImage: "photo").labelStyle(.iconOnly)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .disabled(isSendingImage)
+            .accessibilityLabel(isSendingImage ? "Sending image" : "Add image")
+            .onChange(of: photo) {
+                guard let picked = photo else { return }
+                photo = nil // so the same one can be picked again
+                onPickPhoto(picked)
+            }
+
             TextField(placeholder, text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .padding(.vertical, 11)
-                .padding(.leading)
 
             Button("Send", systemImage: "arrow.up.circle.fill", action: onSend)
                 .labelStyle(.iconOnly)
@@ -289,7 +328,7 @@ actor ImageDecoder {
 #if DEBUG
 #Preview("Chat") {
     NavigationStack {
-        ChatView(channelName: "Games", messages: Message.mocks, onSend: { _ in }, onRead: {})
+        ChatView(channelName: "Games", messages: Message.mocks, onSend: { _ in }, onSendImage: { _ in }, onRead: {})
     }
 }
 
@@ -297,7 +336,7 @@ actor ImageDecoder {
     NavigationStack {
         ChatView(channelName: "Games", messages: [], onSend: { _ in
             throw SessionError.Failed(reason: "This message is too long to send")
-        }, onRead: {})
+        }, onSendImage: { _ in }, onRead: {})
     }
 }
 #endif
