@@ -26,12 +26,12 @@ extension Channel {
 extension Message {
     static var mocks: [Message] {
         func ago(_ minutes: Double) -> Date { .now.addingTimeInterval(-minutes * 60) }
-        let me = Person(name: "Ben", isMe: true)
-        let frend = Person(name: "Frend", isMe: false)
-        let quietFrend = Person(name: "Quiet Frend", isMe: false)
+        let me = Sender.user(user: User.mocks[0])
+        let frend = Sender.user(user: User.mocks[1])
+        let quietFrend = Sender.user(user: User.mocks[2])
 
         return [
-            Message(time: ago(42), sender: nil, text: "Welcome to WarmItUp! Be nice."),
+            Message(time: ago(42), sender: .server, text: "Welcome to Friday Game Night! Be nice."),
             Message(time: ago(30), sender: frend, text: "anyone on tonight?"),
             Message(time: ago(29), sender: frend, text: "I have an hour, maybe two if I skip dinner, which I am strongly considering"),
             Message(time: ago(27), sender: me, text: "yes! give me ten minutes"),

@@ -1,12 +1,11 @@
 import SwiftUI
 
 struct ChatView: View {
-    var channelName: String
     var messages: [Message]
 
     var body: some View {
         messageList
-            .navigationTitle(channelName)
+            .navigationTitle("Chat")
             .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -23,9 +22,7 @@ struct ChatView: View {
         .defaultScrollAnchor(.bottom)
         .overlay {
             if messages.isEmpty {
-                ContentUnavailableView(
-                    "No Messages", systemImage: "bubble.left.and.bubble.right",
-                    description: Text("You'll see messages sent while you're connected."))
+                ContentUnavailableView("No Messages", systemImage: "bubble.left.and.bubble.right")
             }
         }
     }
@@ -35,7 +32,7 @@ struct ChatView: View {
         guard index > 0 else { return true }
         let previous = messages[index - 1]
         let message = messages[index]
-        return previous.sender != message.sender
+        return !previous.sender.isSame(as: message.sender)
             || message.time.timeIntervalSince(previous.time) > 5 * 60
     }
 }
@@ -48,9 +45,9 @@ struct MessageRow: View {
         VStack(alignment: .leading, spacing: 2) {
             if showsHeader {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(message.senderName)
-                        .fontWeight(message.sender?.isMe == true ? .bold : .semibold)
-                        .foregroundStyle(message.sender == nil ? .secondary : .primary)
+                    Text(message.sender.displayName)
+                        .fontWeight(message.sender.user?.isMe == true ? .bold : .semibold)
+                        .foregroundStyle(message.sender == .server ? .secondary : .primary)
                     Text(message.time, style: .time)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -59,7 +56,7 @@ struct MessageRow: View {
             }
 
             Text(message.text)
-                .foregroundStyle(message.sender == nil ? .secondary : .primary)
+                .foregroundStyle(message.sender == .server ? .secondary : .primary)
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,13 +66,13 @@ struct MessageRow: View {
 #if DEBUG
 #Preview("Chat") {
     NavigationStack {
-        ChatView(channelName: "Games", messages: Message.mocks)
+        ChatView(messages: Message.mocks)
     }
 }
 
 #Preview("Empty chat") {
     NavigationStack {
-        ChatView(channelName: "Games", messages: [])
+        ChatView(messages: [])
     }
 }
 #endif

@@ -1,5 +1,3 @@
-import Foundation
-
 extension User: Identifiable {
     public var id: UInt32 { session }
 }
@@ -38,10 +36,25 @@ extension Error {
     }
 }
 
-extension Person {
-    var displayName: String { name ?? "Unknown" }
-}
+extension Sender {
+    /// `nil` for the server, and people who left before we knew who they were.
+    var user: User? {
+        if case .user(let user) = self { user } else { nil }
+    }
 
-extension Message {
-    var senderName: String { sender?.displayName ?? "Server" }
+    var displayName: String {
+        switch self {
+        case .server: "Server"
+        case .user(let user): user.name
+        case .unknown: "Unknown"
+        }
+    }
+
+    /// Whether these are the same person, even if they've since moved or muted.
+    func isSame(as other: Sender) -> Bool {
+        switch (self, other) {
+        case (.user(let user), .user(let other)): user.session == other.session
+        default: self == other
+        }
+    }
 }

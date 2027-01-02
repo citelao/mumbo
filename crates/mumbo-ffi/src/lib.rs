@@ -10,7 +10,7 @@ use tokio::sync::{oneshot, watch};
 uniffi::setup_scaffolding!();
 
 // TODO: merge with actual types from SDK.
-#[derive(uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct User {
     pub session: u32,
     pub name: String,
@@ -357,6 +357,7 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::Sender;
     use mumbo_core::mic::{MIC_FRAME_SAMPLES, MIC_SAMPLE_RATE};
     use mumbo_sdk::{ServerToClientMessage, raw};
 
@@ -551,7 +552,7 @@ mod tests {
     async fn next_message(session: &Session, count: usize, sender: &str) -> Message {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
-                let from_sender = |m: &Message| m.sender.as_ref().is_some_and(|s| s.name.as_deref() == Some(sender));
+                let from_sender = |m: &Message| matches!(&m.sender, Sender::User { user } if user.name == sender);
                 if let Some(message) = session.messages_after(count as u32).into_iter().find(from_sender) {
                     return message;
                 }

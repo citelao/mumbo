@@ -4,21 +4,24 @@ use std::time::SystemTime;
 
 use mumbo_sdk::state::{ChatTextMessage, MumbleState, ServerTextMessage, TextMessage};
 
+use crate::User;
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct Message {
     pub time: SystemTime,
-    /// `None` for messages from the server itself.
-    pub sender: Option<Person>,
+    pub sender: Sender,
     /// HTML, exactly as it was sent.
     pub text: String,
 }
 
-/// Someone who sent a message.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct Person {
-    /// `None` if they'd left before we could ask who they were.
-    pub name: Option<String>,
-    pub is_me: bool,
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Sender {
+    /// The server itself, e.g. its welcome message.
+    Server,
+    /// As they were when we read the message; they may have moved or left since.
+    User { user: User },
+    /// They left before we could read the message, so we don't know who they were.
+    Unknown,
 }
 
 /// The messages so far.
@@ -37,23 +40,23 @@ impl ChatLog {
 
     /// Reads any new messages.
     pub fn update(&mut self, state: &MumbleState) {
-        let me = state.current_user().map(|user| user.session);
         let users = state.users();
         let all = state.chat_messages();
         for message in &all[self.read..] {
-            let person = |session: &u32| Person {
-                name: users.iter().find(|user| user.session == *session).map(|user| user.name.clone()),
-                is_me: Some(*session) == me,
+            let user = |session: &u32| match users.iter().find(|user| user.session == *session) {
+                Some(user) => Sender::User { user: user.clone().into() },
+                None => Sender::Unknown,
             };
             let (timestamp, sender, content) = match message {
                 TextMessage::ChatTextMessage(ChatTextMessage { timestamp, actor, content, .. }) => {
-                    (timestamp, actor.as_ref().map(person), content)
+                    (timestamp, actor.as_ref().map_or(Sender::Server, user), content)
                 }
                 TextMessage::ServerTextMessage(ServerTextMessage { timestamp, content }) => {
-                    (timestamp, None, content)
+                    (timestamp, Sender::Server, content)
                 }
             };
-            // Servers without a welcome message can send an empty one.
+            // Servers without a welcome message can send an empty one. Hide it, or chat would
+            // start with a row that says "Server" and nothing else.
             if !content.is_empty() {
                 self.messages.push(Message { time: (*timestamp).into(), sender, text: content.clone() });
             }
@@ -113,15 +116,11 @@ mod tests {
         state
     }
 
-    fn person(name: &str, is_me: bool) -> Person {
-        Person { name: Some(name.to_string()), is_me }
-    }
-
     #[test]
     fn starts_with_the_welcome_message_if_there_is_one() {
         let messages = ChatLog::new(&joined("Welcome!")).messages_after(0);
         assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].sender, None);
+        assert_eq!(messages[0].sender, Sender::Server);
         assert_eq!(messages[0].text, "Welcome!");
 
         assert_eq!(ChatLog::new(&joined("")).messages_after(0), []);
@@ -136,9 +135,30 @@ mod tests {
         }
         log.update(&state);
 
-        let senders: Vec<_> = log.messages_after(0).into_iter().map(|m| m.sender).collect();
-        let stranger = Person { name: None, is_me: false };
-        assert_eq!(senders, [Some(person("Frend", false)), Some(person("Me", true)), Some(stranger), None]);
+        let senders: Vec<_> = log
+            .messages_after(0)
+            .into_iter()
+            .map(|message| match message.sender {
+                Sender::User { user } => (user.name, user.is_me),
+                other => (format!("{other:?}"), false),
+            })
+            .collect();
+        let expected = [("Frend", false), ("Me", true), ("Unknown", false), ("Server", false)];
+        assert_eq!(senders, expected.map(|(name, is_me)| (name.to_string(), is_me)));
+    }
+
+    #[test]
+    fn remembers_senders_after_they_leave() {
+        let mut state = joined("");
+        let mut log = ChatLog::new(&state);
+        says(&mut state, Some(2), "bye");
+        log.update(&state);
+        state
+            .apply(ServerToClientMessage::UserRemove(raw::UserRemove { session: 2, ..Default::default() }))
+            .unwrap();
+        says(&mut state, Some(1), "oh");
+        log.update(&state);
+        assert!(matches!(&log.messages_after(0)[0].sender, Sender::User { user } if user.name == "Frend"));
     }
 
     #[test]

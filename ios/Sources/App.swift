@@ -403,11 +403,6 @@ struct ConversationView: View {
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
 
-    private var currentChannel: Channel? {
-        let id = users.first(where: \.isMe)?.channelId
-        return channels.first { $0.channelId == id }
-    }
-
     var body: some View {
         NavigationStack {
             List(channels.filter { $0.parent == nil }) { root in
@@ -416,14 +411,12 @@ struct ConversationView: View {
             .navigationTitle("\(serverName)")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    if let currentChannel {
-                        NavigationLink {
-                            ChatView(channelName: currentChannel.name, messages: messages)
-                        } label: {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                        }
-                        .accessibilityLabel("Chat")
+                    NavigationLink {
+                        ChatView(messages: messages)
+                    } label: {
+                        Image(systemName: "bubble.left.and.bubble.right")
                     }
+                    .accessibilityLabel("Chat")
                 }
 
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -459,5 +452,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, messages: [], isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }

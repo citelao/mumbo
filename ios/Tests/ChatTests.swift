@@ -22,7 +22,7 @@ struct ChatTests {
     }
 
     @Test func showsMessagesAsTheyArrive() async {
-        server.session.fakeMessages = [message("Welcome!", from: nil)]
+        server.session.fakeMessages = [message("Welcome!", from: .server)]
         await model.join(login)
         #expect(model.connection?.messages == server.session.fakeMessages)
 
@@ -42,7 +42,7 @@ struct ChatTests {
     }
 
     @Test func messagesWhileConnectingAreShownOnce() async {
-        server.session.fakeMessages = [message("Welcome!", from: nil)]
+        server.session.fakeMessages = [message("Welcome!", from: .server)]
         server.duringConnect = { listener in
             listener.messagesReceived()
             await deliverEvents()
@@ -52,17 +52,26 @@ struct ChatTests {
     }
 }
 
-struct MessageTests {
+struct SenderTests {
     @Test func namesTheSender() {
-        #expect(message("hi", from: frend).senderName == "Frend")
-        #expect(message("hi", from: Person(name: nil, isMe: false)).senderName == "Unknown")
-        #expect(message("hi", from: nil).senderName == "Server")
+        #expect(frend.displayName == "Frend")
+        #expect(Sender.unknown.displayName == "Unknown")
+        #expect(Sender.server.displayName == "Server")
+    }
+
+    /// Or their messages would stop sharing a header whenever they talk, mute or move.
+    @Test func peopleAreTheSameAfterTheyChange() {
+        let moved = Sender.user(user: User(session: 2, name: "Frend", channelId: 1, isSpeaking: true))
+        #expect(frend != moved)
+        #expect(frend.isSame(as: moved))
+        #expect(!frend.isSame(as: .user(user: user(3))))
+        #expect(!frend.isSame(as: .server))
+        #expect(Sender.server.isSame(as: .server))
     }
 }
 
-let me = Person(name: "Ben", isMe: true)
-let frend = Person(name: "Frend", isMe: false)
+let frend = Sender.user(user: user(2))
 
-func message(_ text: String, from sender: Person? = frend) -> Message {
+func message(_ text: String, from sender: Sender = frend) -> Message {
     Message(time: .now, sender: sender, text: text)
 }
