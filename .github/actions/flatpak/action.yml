@@ -40,7 +40,7 @@ runs:
         upload-artifact: false
 
     # PRs only read main's caches (see the Rust caches in ci.yml).
-    - if: steps.cache.outputs.cache-hit != 'true'
+    - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: .flatpak-builder/ccache/cargo-target
