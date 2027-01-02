@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ChatView: View {
-    /// The channel we're in, if we know yet. Only for labels: `onSend` always sends to the one we're in.
+    /// The channel we're in, if we know yet. Only for labels: `onSend` decides where to send to.
     var channelName: String?
     var messages: [Message]
     var onSend: (String) throws -> Void

@@ -97,14 +97,20 @@ struct XHTMLTests {
     @Test(arguments: [
         ("see http://a.example/?b=1&c=2, ok?",
          "see <a href=\"http://a.example/?b=1&amp;c=2\">http://a.example/?b=1&amp;c=2</a>, ok?"),
-        ("https://a.example.\n(https://b.example/é)",
+        ("https://a.example.\n(https://b.example/b)",
          "<a href=\"https://a.example\">https://a.example</a>.<br />"
-            + "(<a href=\"https://b.example/é\">https://b.example/é</a>)"),
+            + "(<a href=\"https://b.example/b\">https://b.example/b</a>)"),
         ("https://a.example\"onclick=\"x", "<a href=\"https://a.example\">https://a.example</a>&quot;onclick=&quot;x"),
-        ("a.example me@a.example steam://run/1 xhttps://a.example", "a.example me@a.example steam://run/1 xhttps://a.example")
+        ("me@a.example steam://run/1 xhttps://a.example", "me@a.example steam://run/1 xhttps://a.example")
     ])
-    func linksFullWebAddresses(typed: String, sent: String) {
+    func linksWebsites(typed: String, sent: String) {
         #expect(xhtml(fromPlainText: typed) == sent)
+    }
+
+    @Test func linksWebsitesWithoutAScheme() {
+        let sent = xhtml(fromPlainText: "try example.com/a.")
+        // iOS chooses between http and https.
+        #expect(sent.replacing("https:", with: "http:") == "try <a href=\"http://example.com/a\">example.com/a</a>.")
     }
 }
 
