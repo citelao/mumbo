@@ -51,7 +51,7 @@ struct ChatTests {
         #expect(model.connection?.messages.count == 1)
     }
 
-    @Test func onlyOtherPeoplesNewMessagesAreUnread() async {
+    @Test func newMessagesAreUnreadUnlessTheyAreOurs() async {
         server.session.fakeMessages = [message("Welcome!", from: .server)]
         await model.join(login)
         await receive(message("hi", from: me))
@@ -63,6 +63,9 @@ struct ChatTests {
 
         model.connection?.markMessagesRead()
         #expect(model.connection?.hasUnreadMessages == false)
+
+        await receive(message("Restarting soon", from: .server))
+        #expect(model.connection?.hasUnreadMessages == true)
     }
 }
 

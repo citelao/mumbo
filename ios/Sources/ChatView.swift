@@ -6,12 +6,14 @@ struct ChatView: View {
     var onRead: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
-    /// The position of the message at the bottom of the screen, which scrolling changes. Set it to scroll.
+    /// Which message is at the bottom of the screen, as an index into `messages`. SwiftUI updates this as
+    /// we scroll. If we change it ourselves, SwiftUI scrolls to that message.
     @State private var lowestMessage: Int?
 
     var body: some View {
         messageList
-            // The call keeps us running with the screen off, when nobody is reading.
+            // During a call, iOS keeps the app running while the phone is locked or we're in another app. This
+            // view still gets new messages then, but nobody has seen them until we're `.active` again.
             .onChange(of: scenePhase == .active ? messages.count : nil, initial: true) { _, seen in
                 if seen != nil { onRead() }
             }

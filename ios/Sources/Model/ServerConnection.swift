@@ -45,9 +45,9 @@ final class ServerConnection {
     private(set) var messages: [Message] = []
     private var readMessageCount = 0
 
-    /// Only counts what other people said, or the welcome message would always be unread.
+    /// Our own messages don't count.
     var hasUnreadMessages: Bool {
-        messages.dropFirst(readMessageCount).contains { $0.sender.isSomeoneElse }
+        messages.dropFirst(readMessageCount).contains { $0.sender.user?.isMe != true }
     }
 
     /// What we asked for; the server may not have confirmed it yet.
@@ -94,6 +94,7 @@ final class ServerConnection {
             if canSpeak { try session.setSelfMute(mute: false) }
             connection.refresh()
             connection.readNewMessages() // the server may have a welcome message
+            connection.markMessagesRead() // which is the same every time we join, so it isn't news
 
             // This will start a call, and our delegate will handle creating the audio player.
             systemCall.delegate = connection
