@@ -5,11 +5,66 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a PR cancels its old run. On main, runs queue instead, so that one
+# is never stopped partway through publishing. Only the newest waits in the queue.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
+  # Decides which apps a PR needs to build. Each lists the paths that can't affect it,
+  # so a new path builds everything until someone lists it here. Main always builds
+  # everything, so a mistake here can't stop a change from shipping.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.changes.outputs.desktop }}
+      ios: ${{ steps.changes.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # with the parent commit, to compare against
+      - id: changes
+        run: |
+          base="" # build everything
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=HEAD^1 # HEAD merges the PR into main, so its first parent is main
+          fi
+
+          desktop="$(.github/needs-build.sh "$base" \
+            '**/*.md' \
+            '**/.gitignore' \
+            '.github/workflows/testflight.yml' \
+            '.vscode/**' \
+            'contrib/**' \
+            'crates/mumbo-ffi/**' \
+            'dev/**' \
+            'ios/**' \
+            'scripts/ios-screenshots.mts')"
+          ios="$(.github/needs-build.sh "$base" \
+            '**/*.md' \
+            '**/.gitignore' \
+            '.github/actions/linux-deps/**' \
+            '.github/workflows/release.yml' \
+            '.vscode/**' \
+            'contrib/**' \
+            'crates/mumble-messages/**' \
+            'dev/**' \
+            'fixtures/**' \
+            'index.html' \
+            'packaging/**' \
+            'public/**' \
+            'src/**' \
+            'src-tauri/**' \
+            'tsconfig*.json' \
+            'vite.config.ts')"
+
+          echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
+          echo "ios=$ios" | tee -a "$GITHUB_OUTPUT"
+
   frontend:
     runs-on: ubuntu-latest
     steps:
@@ -60,6 +115,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}
+          # PRs only read main's caches. If each PR saved its own, they'd overflow
+          # the 10 GB limit and evict main's, so everything would build from scratch.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: cargo test --workspace --locked
       # Lives here rather than in `frontend` because it reads the SDK checkout
@@ -80,7 +138,10 @@ jobs:
 
   # Builds the app bundle for each platform, catching failures tests don't
   # (bundling, Info.plist merging, release-mode compile, platform-only code).
+  # On main, `release` builds these instead.
   build:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -106,11 +167,13 @@ jobs:
       - run: npm ci
 
       - uses: dtolnay/rust-toolchain@stable
-      # Key on the exact runner: the default key only has "Linux", so 22.04
-      # jobs would reuse C objects built against a newer glibc.
+      # Saved by release.yml, on main. The key has the exact runner because the
+      # default only has "Linux", so 22.04 jobs would reuse C objects built
+      # against a newer glibc.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.os }}
+          shared-key: build-${{ matrix.os }}
+          save-if: false
 
       # `tauri build` runs `npm run build` (tsc + vite) first. Bash on every OS:
       # Windows' default PowerShell can swallow the `--` before cargo's args.
@@ -124,6 +187,8 @@ jobs:
 
   # Builds the native iOS app & runs its Swift tests in the Simulator.
   ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     # Not macos-latest: the Simulator below has to exist on the runner.
     runs-on: macos-26
     steps:
@@ -132,6 +197,9 @@ jobs:
         with:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: brew install xcodegen
       - run: npm run ios:generate
       - run: >
@@ -139,7 +207,8 @@ jobs:
           -destination 'platform=iOS Simulator,name=iPhone Air'
 
       # The tests above are a Debug build for the Simulator. This is the build
-      # TestFlight gets, minus signing, so it needs no secrets.
+      # TestFlight gets, minus signing, so it needs no secrets. Main runs it too, to
+      # put the iPhone library in the cache that PRs and TestFlight restore.
       - name: Archive for iPhone, unsigned
         run: >
           xcodebuild archive -project ios/Mumbo.xcodeproj -scheme Mumbo
@@ -148,7 +217,10 @@ jobs:
       - run: python3 ios/check-archive.py "$RUNNER_TEMP/Mumbo.xcarchive"
 
   # Builds the flatpak from source in the GNOME SDK, as the release does.
+  # On main, `release` builds it instead.
   flatpak:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     container:
       # Keep in sync with `runtime-version` in the manifest.
@@ -163,3 +235,41 @@ jobs:
           manifest-path: packaging/flatpak/com.citelao.mumbo.yml
           cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/**', 'Cargo.lock', 'package-lock.json') }}
           upload-artifact: false
+
+  # From here down only runs on main. The installers build alongside the tests to
+  # save time, but nothing is published unless the tests pass.
+  release:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/release.yml
+    # Needed for release.yml to read the secrets in its `Release` environment.
+    secrets: inherit
+
+  publish:
+    needs: [frontend, rust, ios, release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: staged
+          merge-multiple: true
+
+      # Not checked out, so point gh at the repo explicitly.
+      - name: Create release
+        run: |
+          gh release create "build-$GITHUB_RUN_NUMBER" staged/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "mumbo ${GITHUB_SHA:0:7}" \
+            --generate-notes \
+            --latest
+
+  testflight:
+    needs: [frontend, rust, ios]
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/testflight.yml
+    secrets: inherit

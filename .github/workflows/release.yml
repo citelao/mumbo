@@ -1,33 +1,19 @@
 name: Release
 
-# Publishes installers to a GitHub Release for every commit on main whose CI
-# run succeeded. Runs off `workflow_run` so builds only happen after CI is green.
+# Builds the installers that CI publishes from main. Runs alongside CI's tests,
+# so nothing here may publish: that's the `publish` job in ci.yml, which waits for
+# the tests to pass.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-
-# Never cancel an in-flight publish; queue instead so tags stay ordered.
-concurrency:
-  group: release
-  cancel-in-progress: false
+  workflow_call:
 
 jobs:
   build:
-    # `workflow_run` also fires for failed and PR-triggered runs.
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push'
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: macos-arm64
             os: macos-latest
-            bundles: app
-          - name: macos-x64
-            os: macos-15-intel
             bundles: app
           - name: linux-x64
             # Build on `ubuntu-22.04` (not `ubuntu-latest`), the oldest supported
@@ -48,8 +34,6 @@ jobs:
     environment: Release
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-deps
       - uses: actions/setup-node@v4
@@ -59,17 +43,10 @@ jobs:
       - run: npm ci
 
       - uses: dtolnay/rust-toolchain@stable
-      # Key on the exact runner: the default key only has "Linux", so 22.04
-      # jobs would reuse C objects built against a newer glibc.
+      # PR builds restore this cache (see `build` in ci.yml).
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.os }}
-
-      # Tauri silently skips Icon Composer icons on Xcode < 26, and this runner
-      # defaults to 16.4.
-      - name: Use Xcode 26 (Intel macOS)
-        if: matrix.os == 'macos-15-intel'
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer" >> "$GITHUB_ENV"
+          shared-key: build-${{ matrix.os }}
 
       # Bash on every OS: Windows' default PowerShell can swallow the `--`.
       - if: runner.os != 'macOS'
@@ -126,7 +103,7 @@ jobs:
           test -f "$app/Contents/Resources/Assets.car"
 
       # Collect installers under a flat, arch-tagged name so the release job
-      # can upload them without clashing (e.g. two macOS builds).
+      # can upload them without clashing (e.g. x64 and arm64 Linux).
       - name: Stage artifacts
         shell: bash
         run: |
@@ -159,9 +136,6 @@ jobs:
   # Tauri can't emit a flatpak, so build from source in the GNOME SDK. This
   # links against the runtime's libraries rather than Ubuntu's.
   flatpak:
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -179,8 +153,6 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: mumbo-${{ matrix.name }}.flatpak
@@ -199,28 +171,3 @@ jobs:
             mumbo-${{ matrix.name }}-debug.flatpak
           if-no-files-found: error
           retention-days: 1
-
-  publish:
-    needs: [build, flatpak]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SHA: ${{ github.event.workflow_run.head_sha }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: staged
-          merge-multiple: true
-
-      # Not checked out, so point gh at the repo explicitly.
-      - name: Create release
-        run: |
-          tag="build-${{ github.event.workflow_run.run_number }}"
-          gh release create "$tag" staged/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$SHA" \
-            --title "mumbo ${SHA:0:7}" \
-            --generate-notes \
-            --latest

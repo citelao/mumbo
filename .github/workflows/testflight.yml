@@ -1,26 +1,12 @@
 name: TestFlight
 
-# Uploads the native iOS app to TestFlight for every commit on main whose CI run
-# succeeded.
+# Uploads the native iOS app to TestFlight. CI calls this for commits on main, once
+# their tests pass.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
-
-# A newer commit replaces an older build that's still running. At worst,
-# stopping partway skips a build number. Runs that won't upload get a group of
-# their own, so that a commit that failed CI can't cancel a good build.
-concurrency:
-  group: >-
-    testflight-${{
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      'upload' || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   upload:
@@ -28,25 +14,23 @@ jobs:
     # - Change it: https://github.com/citelao/mumbo/settings/variables/actions
     #   or e.g. `gh variable set TESTFLIGHT_ENABLED --body false`
     # - That doesn't stop an upload that's already running. Cancel it here:
-    #   https://github.com/citelao/mumbo/actions/workflows/testflight.yml
-    #
-    # `workflow_run` also fires for failed and PR-triggered runs.
-    if: >-
-      vars.TESTFLIGHT_ENABLED == 'true' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push'
+    #   https://github.com/citelao/mumbo/actions/workflows/ci.yml
+    if: vars.TESTFLIGHT_ENABLED == 'true'
     runs-on: macos-26
     # Holds the secrets, and is limited to the `main` branch.
     environment: Release
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
+      # Reuse the cache from CI's `ios` job, which builds the same iPhone library.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          save-if: false
       - run: brew install xcodegen
       - run: npm run ios:generate
         env:
@@ -107,7 +91,7 @@ jobs:
       # `build-N` tag of the desktop release for the same commit.
       - name: Archive
         env:
-          BUILD_NUMBER: ${{ github.event.workflow_run.run_number }}
+          BUILD_NUMBER: ${{ github.run_number }}
         run: >
           xcodebuild archive -project ios/Mumbo.xcodeproj -scheme Mumbo
           -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Mumbo.xcarchive"
