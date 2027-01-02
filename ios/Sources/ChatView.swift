@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ChatView: View {
-    /// The channel we're in, if we know yet. Our messages go there.
+    /// The channel we're in, if we know yet. Only for labels: `onSend` always sends to the one we're in.
     var channelName: String?
     var messages: [Message]
     var onSend: (String) throws -> Void
@@ -72,7 +72,7 @@ struct ChatView: View {
                     .foregroundStyle(.red)
                     .padding(.horizontal, 12)
             }
-            MessageComposer(draft: $draft, onSend: send)
+            MessageComposer(placeholder: channelName.map { "Message \($0)" } ?? "Message", draft: $draft, onSend: send)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -161,12 +161,13 @@ struct ImagePlaceholder: View {
 }
 
 struct MessageComposer: View {
+    var placeholder: String
     @Binding var draft: String
     var onSend: () -> Void
 
     var body: some View {
         HStack(alignment: .bottom) {
-            TextField("Message", text: $draft, axis: .vertical)
+            TextField(placeholder, text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .padding(.vertical, 11)
                 .padding(.leading)

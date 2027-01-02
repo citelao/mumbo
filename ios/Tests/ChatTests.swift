@@ -81,30 +81,30 @@ struct ChatTests {
     }
 }
 
-struct MessageHTMLTests {
+struct XHTMLTests {
     @Test(arguments: [
         ("hello 👋🏽 é", "hello 👋🏽 é"),
         ("1 < 2 && 3 > 2", "1 &lt; 2 &amp;&amp; 3 &gt; 2"),
         ("<img src=\"x\"> it's", "&lt;img src=&quot;x&quot;&gt; it's"),
         ("&lt;", "&amp;lt;"),
-        ("one\ntwo\r\n\nfour", "one<br />two<br /><br />four"),
-        ("a\0\u{1b}\u{ffff}b\tc", "ab\tc")
+        ("<\u{301}b>", "&lt;\u{301}b&gt;"),
+        ("one\ntwo\r\n\nfour", "one<br />two<br /><br />four")
     ])
-    func escapesWhatHTMLWouldMisread(typed: String, html: String) {
-        #expect(typed.messageHTML == html)
+    func escapesWhatHTMLWouldMisread(typed: String, sent: String) {
+        #expect(xhtml(fromPlainText: typed) == sent)
     }
 
     @Test(arguments: [
         ("see http://a.example/?b=1&c=2, ok?",
          "see <a href=\"http://a.example/?b=1&amp;c=2\">http://a.example/?b=1&amp;c=2</a>, ok?"),
-        ("https://a.example.\nhttps://b.example",
-         "<a href=\"https://a.example\">https://a.example</a>.<br /><a href=\"https://b.example\">https://b.example</a>"),
+        ("https://a.example.\n(https://b.example/é)",
+         "<a href=\"https://a.example\">https://a.example</a>.<br />"
+            + "(<a href=\"https://b.example/é\">https://b.example/é</a>)"),
         ("https://a.example\"onclick=\"x", "<a href=\"https://a.example\">https://a.example</a>&quot;onclick=&quot;x"),
-        ("me@a.example", "<a href=\"mailto:me@a.example\">me@a.example</a>"),
-        ("javascript:x steam://run/1", "javascript:x steam://run/1")
+        ("a.example me@a.example steam://run/1 xhttps://a.example", "a.example me@a.example steam://run/1 xhttps://a.example")
     ])
-    func linksWebAndEmailAddresses(typed: String, html: String) {
-        #expect(typed.messageHTML == html)
+    func linksFullWebAddresses(typed: String, sent: String) {
+        #expect(xhtml(fromPlainText: typed) == sent)
     }
 }
 
