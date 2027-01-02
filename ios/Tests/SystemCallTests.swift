@@ -193,7 +193,7 @@ struct SystemCallTests {
         await phone.tapEnd()
         #expect(hasLeft)
         #expect(model.wasDropped)
-        #expect(model.shownReason == "iOS couldn't start the call. Try joining again.")
+        #expect(model.shownReason == "Call failed to start. Try joining again.")
     }
 
     /// Or iOS would show a call that we've left.

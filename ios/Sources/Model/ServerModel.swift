@@ -31,7 +31,7 @@ final class ServerModel {
     private var leaving: Task<Void, Never>?
 
     var connection: ServerConnection? {
-        if case .connected(let connection) = state, !connection.hasLeft { connection } else { nil }
+        if case .connected(let connection) = state, !connection.hasHungUp { connection } else { nil }
     }
 
     init(
