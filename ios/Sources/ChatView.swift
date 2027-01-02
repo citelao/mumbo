@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ChatView: View {
-    /// Where our messages go, if we know yet.
+    /// The channel we're in, if we know yet. Our messages go there.
     var channelName: String?
     var messages: [Message]
     var onSend: (String) throws -> Void
@@ -26,7 +26,7 @@ struct ChatView: View {
         .onChange(of: scenePhase == .active ? messages.count : nil, initial: true) { _, seen in
             if seen != nil { onRead() }
         }
-        .navigationTitle("Chat")
+        .navigationTitle(channelName ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -72,7 +72,7 @@ struct ChatView: View {
                     .foregroundStyle(.red)
                     .padding(.horizontal, 12)
             }
-            MessageComposer(placeholder: channelName.map { "Message \($0)" } ?? "Message", draft: $draft, onSend: send)
+            MessageComposer(draft: $draft, onSend: send)
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -161,13 +161,12 @@ struct ImagePlaceholder: View {
 }
 
 struct MessageComposer: View {
-    var placeholder: String
     @Binding var draft: String
     var onSend: () -> Void
 
     var body: some View {
         HStack(alignment: .bottom) {
-            TextField(placeholder, text: $draft, axis: .vertical)
+            TextField("Message", text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .padding(.vertical, 11)
                 .padding(.leading)

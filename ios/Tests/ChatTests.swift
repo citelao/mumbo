@@ -71,13 +71,40 @@ struct ChatTests {
     @Test func sendsMessagesOrSaysWhyNot() async throws {
         await model.join(login)
         try model.connection?.sendMessage("1 < 2")
-        #expect(server.session.sent == ["1 < 2"]) // Rust escapes it
+        #expect(server.session.sent == ["1 &lt; 2"])
         #expect(model.connection?.messages == []) // until it's on its way
 
         server.session.sendError = .Failed(reason: "This message is too long to send")
         #expect(throws: SessionError.Failed(reason: "This message is too long to send")) {
             try model.connection?.sendMessage("too long")
         }
+    }
+}
+
+struct MessageHTMLTests {
+    @Test(arguments: [
+        ("hello 👋🏽 é", "hello 👋🏽 é"),
+        ("1 < 2 && 3 > 2", "1 &lt; 2 &amp;&amp; 3 &gt; 2"),
+        ("<img src=\"x\"> it's", "&lt;img src=&quot;x&quot;&gt; it's"),
+        ("&lt;", "&amp;lt;"),
+        ("one\ntwo\r\n\nfour", "one<br />two<br /><br />four"),
+        ("a\0\u{1b}\u{ffff}b\tc", "ab\tc")
+    ])
+    func escapesWhatHTMLWouldMisread(typed: String, html: String) {
+        #expect(typed.messageHTML == html)
+    }
+
+    @Test(arguments: [
+        ("see http://a.example/?b=1&c=2, ok?",
+         "see <a href=\"http://a.example/?b=1&amp;c=2\">http://a.example/?b=1&amp;c=2</a>, ok?"),
+        ("https://a.example.\nhttps://b.example",
+         "<a href=\"https://a.example\">https://a.example</a>.<br /><a href=\"https://b.example\">https://b.example</a>"),
+        ("https://a.example\"onclick=\"x", "<a href=\"https://a.example\">https://a.example</a>&quot;onclick=&quot;x"),
+        ("me@a.example", "<a href=\"mailto:me@a.example\">me@a.example</a>"),
+        ("javascript:x steam://run/1", "javascript:x steam://run/1")
+    ])
+    func linksWebAndEmailAddresses(typed: String, html: String) {
+        #expect(typed.messageHTML == html)
     }
 }
 

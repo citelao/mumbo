@@ -2,7 +2,6 @@
 //! re-encoding images to fit its limits. Reads received ones too.
 
 pub mod received;
-pub mod typed;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use data_url::DataUrl;

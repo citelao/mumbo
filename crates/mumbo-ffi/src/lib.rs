@@ -3,7 +3,7 @@ mod chat;
 use std::{collections::HashMap, io::Error, sync::{Arc, Mutex}, time::Duration};
 
 use chat::{ChatLog, Message};
-use mumble_messages::{MessageLimits, prepare_text_message, typed::text_to_html};
+use mumble_messages::{MessageLimits, prepare_text_message};
 use mumbo_core::{mic::MicInput, mixer::Mixer};
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 use tokio::sync::{oneshot, watch};
@@ -321,14 +321,16 @@ impl Session {
         self.chat.lock().unwrap().messages_after(count as usize)
     }
 
-    /// Sends `text` to the channel we're in. Fails if it's too long for the
-    /// server, or we've been disconnected.
+    /// Sends `html` to the channel we're in. It must be well-formed XML, e.g.
+    /// `<br />`. Fails if it's too long for the server, or we've been
+    /// disconnected.
     ///
     /// It's added to our messages once it's on its way. The server can still
-    /// refuse it, but the SDK doesn't tell us (TODO).
-    pub fn send_message(&self, text: String) -> Result<(), SessionError> {
+    /// refuse it. TODO: say so, once the SDK tells us:
+    /// https://github.com/citelao/mumbo-sdk/pull/29
+    pub fn send_message(&self, html: String) -> Result<(), SessionError> {
         let limits = MessageLimits::from_state(&self.client.state().lock().unwrap());
-        let message = prepare_text_message(&limits, &text_to_html(&text)).map_err(Error::other)?;
+        let message = prepare_text_message(&limits, &html).map_err(Error::other)?;
         self.client.send_channel_message(message, None)?;
         Ok(())
     }
@@ -604,19 +606,21 @@ mod tests {
         let (us, our_name) = connect_to_chat("us").await;
         let (them, _) = connect_to_chat("them").await;
 
-        let typed = "1 < 2 && \"3\" 👋\n\nhttps://example.com/?a=1&b=2";
-        us.send_message(typed.to_string()).unwrap();
+        let html = r#"1 &lt; 2 👋<br /><br /><a href="https://example.com/?a=1&amp;b=2">a link</a>"#;
+        us.send_message(html.to_string()).unwrap();
         for (session, is_me) in [(&them, false), (&us, true)] {
             let message = next_message(session, 0, &our_name).await;
             assert!(matches!(&message.sender, Sender::User { user } if user.is_me == is_me), "{message:?}");
             assert_eq!(message.audience, chat::Audience::Channel);
-            let link = "https://example.com/?a=1&b=2".to_string();
             assert_eq!(
                 message.blocks,
                 [chat::MessageBlock::Text {
                     spans: vec![
-                        chat::TextSpan { text: "1 < 2 && \"3\" 👋\n\n".to_string(), link: None },
-                        chat::TextSpan { text: link.clone(), link: Some(link) },
+                        chat::TextSpan { text: "1 < 2 👋\n\n".to_string(), link: None },
+                        chat::TextSpan {
+                            text: "a link".to_string(),
+                            link: Some("https://example.com/?a=1&b=2".to_string()),
+                        },
                     ]
                 }]
             );

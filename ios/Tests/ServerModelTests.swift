@@ -473,9 +473,9 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
     }
     private(set) var sent: [String] = []
     var sendError: SessionError?
-    func sendMessage(text: String) throws {
+    func sendMessage(html: String) throws {
         if let sendError { throw sendError }
-        sent.append(text)
+        sent.append(html)
     }
     func disconnect() { isDisconnected = true }
     func nextAudio() throws -> [Int16]? { try voices.nextAudio() }

@@ -129,7 +129,7 @@ final class ServerConnection {
 
     /// Sends to the channel we're in. The message joins `messages` once it's on its way.
     func sendMessage(_ text: String) throws {
-        try openSession.sendMessage(text: text)
+        try openSession.sendMessage(html: text.messageHTML)
     }
 
     func markMessagesRead() {
