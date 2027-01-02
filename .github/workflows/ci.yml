@@ -47,6 +47,7 @@ jobs:
           ios="$(.github/needs-build.sh "$base" \
             '**/*.md' \
             '**/.gitignore' \
+            '.github/actions/flatpak/**' \
             '.github/actions/linux-deps/**' \
             '.github/workflows/release.yml' \
             '.vscode/**' \
@@ -228,13 +229,10 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - uses: ./.github/actions/flatpak
         with:
           bundle: mumbo.flatpak
-          build-debug-bundle: true
-          manifest-path: packaging/flatpak/com.citelao.mumbo.yml
-          cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/**', 'Cargo.lock', 'package-lock.json') }}
-          upload-artifact: false
+          arch: x86_64
 
   # From here down only runs on main. The installers build alongside the tests to
   # save time, but nothing is published unless the tests pass.

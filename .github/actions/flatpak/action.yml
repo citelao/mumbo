@@ -1,0 +1,47 @@
+name: Build flatpak
+description: Builds the flatpak and its debug bundle, reusing dependencies that main already compiled.
+inputs:
+  bundle:
+    description: File name of the flatpak to create.
+    required: true
+  arch:
+    description: CPU architecture, as flatpak names it. Must match the runner's.
+    required: true
+runs:
+  using: composite
+  steps:
+    # A new Rust can't reuse what the old one compiled, so it needs a new cache.
+    # If this branch is out of date, builds are still correct, just slower.
+    - id: rust
+      shell: bash
+      run: |
+        commit="$(flatpak remote-info --show-commit flathub org.freedesktop.Sdk.Extension.rust-stable//26.08)"
+        echo "commit=$commit" | tee -a "$GITHUB_OUTPUT"
+
+    # Where the manifest's CARGO_TARGET_DIR ends up outside the sandbox.
+    - id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: .flatpak-builder/ccache/cargo-target
+        key: flatpak-cargo-${{ inputs.arch }}-${{ steps.rust.outputs.commit }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'packaging/flatpak/com.citelao.mumbo.yml') }}
+        # Only PRs start from a near match. Main would save the outdated dependencies
+        # along with the new ones, so its cache would grow with every update.
+        restore-keys: ${{ github.event_name == 'pull_request' && format('flatpak-cargo-{0}-{1}-', inputs.arch, steps.rust.outputs.commit) || '' }}
+
+    - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      with:
+        bundle: ${{ inputs.bundle }}
+        build-debug-bundle: true
+        manifest-path: packaging/flatpak/com.citelao.mumbo.yml
+        arch: ${{ inputs.arch }}
+        # Its cache only helps when no source file has changed.
+        cache: false
+        # It can't set retention, so callers upload the bundles themselves.
+        upload-artifact: false
+
+    # PRs only read main's caches (see the Rust caches in ci.yml).
+    - if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .flatpak-builder/ccache/cargo-target
+        key: ${{ steps.cache.outputs.cache-primary-key }}
