@@ -67,6 +67,53 @@ struct ChatTests {
         await receive(message("Restarting soon", from: .server))
         #expect(model.connection?.hasUnreadMessages == true)
     }
+
+    @Test func sendsMessagesOrSaysWhyNot() async throws {
+        await model.join(login)
+        try model.connection?.sendMessage("1 < 2")
+        #expect(server.session.sent == ["1 &lt; 2"])
+        #expect(model.connection?.messages == []) // until it's on its way
+
+        server.session.sendError = .Failed(reason: "This message is too long to send")
+        #expect(throws: SessionError.Failed(reason: "This message is too long to send")) {
+            try model.connection?.sendMessage("too long")
+        }
+    }
+}
+
+struct XHTMLTests {
+    @Test(arguments: [
+        ("hello 👋🏽 é", "hello 👋🏽 é"),
+        ("1 < 2 && 3 > 2", "1 &lt; 2 &amp;&amp; 3 &gt; 2"),
+        ("<img src=\"x\"> it's", "&lt;img src=&quot;x&quot;&gt; it's"),
+        ("&lt;", "&amp;lt;"),
+        ("<\u{301}b>", "&lt;\u{301}b&gt;"),
+        ("one\ntwo\r\n\nfour", "one<br />two<br /><br />four")
+    ])
+    func escapesWhatHTMLWouldMisread(typed: String, sent: String) {
+        #expect(xhtml(fromPlainText: typed) == sent)
+    }
+
+    @Test(arguments: [
+        ("see http://a.example/?b=1&c=2, ok?",
+         "see <a href=\"http://a.example/?b=1&amp;c=2\">http://a.example/?b=1&amp;c=2</a>, ok?"),
+        ("https://a.example.\n(https://b.example/b)",
+         "<a href=\"https://a.example\">https://a.example</a>.<br />"
+            + "(<a href=\"https://b.example/b\">https://b.example/b</a>)"),
+        ("https://a.example\"onclick=\"x", "<a href=\"https://a.example\">https://a.example</a>&quot;onclick=&quot;x"),
+        ("me@a.example", "<a href=\"mailto:me@a.example\">me@a.example</a>"),
+        // Whoever gets it decides whether to open it.
+        ("steam://run/1", "<a href=\"steam://run/1\">steam://run/1</a>")
+    ])
+    func linksAddresses(typed: String, sent: String) {
+        #expect(xhtml(fromPlainText: typed) == sent)
+    }
+
+    @Test func linksWebsitesWithoutAScheme() {
+        let sent = xhtml(fromPlainText: "try example.com/a.")
+        // iOS chooses between http and https.
+        #expect(sent.replacing("https:", with: "http:") == "try <a href=\"http://example.com/a\">example.com/a</a>.")
+    }
 }
 
 struct SenderTests {
