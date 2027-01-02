@@ -7,6 +7,7 @@
 use ego_tree::iter::Edge;
 use html5ever::local_name;
 use scraper::{Html, Node, node::Element};
+use url::Url;
 
 /// Part of a message. Blocks go below each other.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,12 +197,9 @@ impl Reader {
 /// send us a link, and its text can say it goes somewhere else. Tapping one with
 /// another scheme could act in another app, e.g. run a shortcut or start a call.
 fn allowed_link(href: &str) -> Option<String> {
-    let href = href.trim();
-    let lowercase = href.to_ascii_lowercase();
-    ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|scheme| lowercase.starts_with(scheme))
-        .then(|| href.to_string())
+    let url = Url::parse(href).ok()?;
+    // Not `href`, which other code might read differently from how we just did.
+    matches!(url.scheme(), "http" | "https" | "mailto").then(|| url.into())
 }
 
 #[cfg(test)]
@@ -261,10 +259,19 @@ mod tests {
                     plain("see "),
                     link("this page", "https://example.com/?a=1&b=2"),
                     plain(" or "),
-                    link("ask", "MAILTO:a@example.com"),
+                    link("ask", "mailto:a@example.com"),
                 ]
             }]
         );
+    }
+
+    #[test]
+    fn reads_links_like_a_browser() {
+        for href in ["https://example.com/a", " HTTPS://Example.com/a ", "ht\ntps://example.com/a", "https:example.com/a"] {
+            let html = format!(r#"<a href="{href}">x</a>"#);
+            let spans = vec![link("x", "https://example.com/a")];
+            assert_eq!(parse_message(&html), [Block::Text { spans }], "{href:?}");
+        }
     }
 
     #[test]
@@ -272,7 +279,7 @@ mod tests {
         for href in [
             "javascript:alert(1)", " JavaScript:alert(1)", "java\nscript:alert(1)", "&#106;avascript:alert(1)",
             "file:///etc/passwd", "tel:123", "mumble://example.com", "//example.com", "/path", "",
-            "data:text/html,https://example.com",
+            "data:text/html,https://example.com", "https://", "https://exa mple.com", "https://example.com:port",
         ] {
             assert_eq!(parse_message(&format!(r#"<a href="{href}">x</a>"#)), [text("x")], "{href}");
         }

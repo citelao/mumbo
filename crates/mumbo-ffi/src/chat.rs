@@ -47,7 +47,6 @@ pub enum MessageBlock {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TextSpan {
     pub text: String,
-    /// Always http, https or mailto.
     #[uniffi(default = None)]
     pub link: Option<String>,
 }

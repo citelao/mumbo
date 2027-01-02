@@ -2997,6 +2997,7 @@ dependencies = [
  "mumbo-sdk",
  "scraper",
  "tokio",
+ "url",
 ]
 
 [[package]]
