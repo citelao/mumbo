@@ -29,14 +29,14 @@ pub enum Sender {
 pub enum MessagePiece {
     Text { text: String },
     /// An image, which we can't show yet.
-    HiddenImage,
+    Image,
 }
 
 impl From<Piece> for MessagePiece {
     fn from(piece: Piece) -> Self {
         match piece {
             Piece::Text { text } => Self::Text { text },
-            Piece::HiddenImage => Self::HiddenImage,
+            Piece::Image => Self::Image,
         }
     }
 }

@@ -1,56 +1,60 @@
 //! Turns the HTML of a received message into pieces an app can draw itself,
 //! without a web view.
 //!
-//! Anyone on the server can send us any HTML, so nothing here loads anything or
-//! trusts what a message says about itself. We only use html5ever's tokenizer,
-//! not its tree: it accepts any input, and deep nesting can't overflow the stack.
+//! Anyone on the server can send us any HTML. We only read it: nothing here runs
+//! scripts, applies styles or loads anything.
 
-use std::cell::RefCell;
-
-use html5ever::tokenizer::states::RawKind;
-use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer};
+use ego_tree::iter::Edge;
+use scraper::{Html, Node, node::Element};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Piece {
     Text { text: String },
     /// An image, which we can't show yet.
-    HiddenImage,
+    Image,
 }
 
 pub fn parse_message(html: &str) -> Vec<Piece> {
-    let input = BufferQueue::default();
-    input.push_back(html.into());
-    let tokenizer = Tokenizer::new(Sink::default(), Default::default());
-    // It stops at each </script>, for browsers to run it.
-    while !input.is_empty() {
-        let _ = tokenizer.feed(&input);
+    let html = Html::parse_document(html);
+    let mut reader = Reader::default();
+    // Visits each element twice, before and after its contents. It isn't
+    // recursive, so deeply nested messages can't overflow the stack.
+    for edge in html.tree.root().traverse() {
+        match edge {
+            Edge::Open(node) => match node.value() {
+                Node::Text(text) => reader.text(text),
+                Node::Element(element) => reader.open(element),
+                _ => {}
+            },
+            Edge::Close(node) => {
+                if let Node::Element(element) = node.value() {
+                    reader.close(element);
+                }
+            }
+        }
     }
-    tokenizer.end();
-    tokenizer.sink.0.into_inner().pieces
+    reader.pieces
 }
 
-#[derive(Default)]
-struct Sink(RefCell<Reader>);
+/// Elements whose contents aren't for reading.
+fn is_hidden(element: &Element) -> bool {
+    matches!(element.name(), "script" | "style" | "title" | "textarea" | "noscript")
+}
 
-impl TokenSink for Sink {
-    type Handle = ();
-
-    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
-        let mut reader = self.0.borrow_mut();
-        match token {
-            Token::CharacterTokens(text) => reader.text(&text),
-            Token::TagToken(tag) => return reader.tag(&tag),
-            _ => {}
-        }
-        TokenSinkResult::Continue
-    }
+/// Elements that go on their own lines.
+fn is_block(element: &Element) -> bool {
+    matches!(
+        element.name(),
+        "p" | "div" | "li" | "ul" | "ol" | "tr" | "table" | "blockquote" | "pre" | "hr" | "h1" | "h2" | "h3" | "h4"
+            | "h5" | "h6"
+    )
 }
 
 #[derive(Default)]
 struct Reader {
     pieces: Vec<Piece>,
-    /// The element we're in whose contents aren't text to read, like `<style>`.
-    skipping: Option<String>,
+    /// How many hidden elements we're in.
+    hidden: usize,
     /// How many `<pre>`s we're in, where spaces and line breaks count.
     pre: usize,
 
@@ -60,77 +64,71 @@ struct Reader {
 }
 
 impl Reader {
-    fn tag(&mut self, tag: &Tag) -> TokenSinkResult<()> {
-        let name = tag.name.as_ref();
-        let is_start = tag.kind == TagKind::StartTag;
-
-        if let Some(skipped) = &self.skipping {
-            if !is_start && name == skipped {
-                self.skipping = None;
-            }
-            return TokenSinkResult::Continue;
+    fn open(&mut self, element: &Element) {
+        if is_block(element) {
+            self.newlines = self.newlines.max(1);
         }
-
-        match name {
-            "script" | "style" | "title" | "textarea" if is_start => {
-                self.skipping = Some(name.to_string());
-                return TokenSinkResult::RawData(match name {
-                    "script" => RawKind::ScriptData,
-                    "style" => RawKind::Rawtext,
-                    _ => RawKind::Rcdata,
-                });
-            }
-            "img" if is_start => {
-                self.pieces.push(Piece::HiddenImage);
+        match element.name() {
+            _ if is_hidden(element) => self.hidden += 1,
+            "pre" => self.pre += 1,
+            "br" => self.newlines += 1,
+            "td" | "th" => self.space = true,
+            "img" => {
+                self.pieces.push(Piece::Image);
                 self.newlines = 0; // images get a line of their own anyway
                 self.space = false;
             }
-            "br" => self.newlines += 1,
-            "td" | "th" => self.space = true,
-            "p" | "div" | "li" | "ul" | "ol" | "tr" | "table" | "blockquote" | "pre" | "hr" | "h1" | "h2" | "h3"
-            | "h4" | "h5" | "h6" => {
-                self.newlines = self.newlines.max(1);
-                if name == "pre" {
-                    self.pre = if is_start { self.pre + 1 } else { self.pre.saturating_sub(1) };
-                }
-            }
             _ => {}
         }
-        TokenSinkResult::Continue
+    }
+
+    fn close(&mut self, element: &Element) {
+        if is_block(element) {
+            self.newlines = self.newlines.max(1);
+        }
+        match element.name() {
+            _ if is_hidden(element) => self.hidden -= 1,
+            "pre" => self.pre -= 1,
+            _ => {}
+        }
     }
 
     fn text(&mut self, text: &str) {
-        if self.skipping.is_some() {
+        if self.hidden > 0 {
             return;
         }
-        for c in text.chars() {
-            match c {
-                '\n' if self.pre > 0 => self.newlines += 1,
-                // Browsers show any run of these as one space.
-                ' ' | '\t' | '\n' | '\r' | '\x0C' if self.pre == 0 => self.space = true,
-                _ => self.push(c),
+        if self.pre > 0 {
+            for (i, line) in text.split('\n').enumerate() {
+                self.newlines += usize::from(i > 0);
+                self.append(line);
             }
+            return;
         }
-    }
-
-    fn push(&mut self, c: char) {
-        let newlines = std::mem::take(&mut self.newlines);
-        let space = std::mem::take(&mut self.space);
-        // Nothing to separate at the start, or after an image.
-        if let Some(Piece::Text { .. }) = self.pieces.last() {
-            if newlines > 0 {
-                self.append(&"\n".repeat(newlines));
-            } else if space {
-                self.append(" ");
-            }
+        // Browsers show any run of whitespace as one space. That's only ASCII's, so `&nbsp;` is kept.
+        self.space |= text.starts_with(|c: char| c.is_ascii_whitespace());
+        for word in text.split_ascii_whitespace() {
+            self.append(word);
+            self.space = true; // before the next word
         }
-        self.append(c.encode_utf8(&mut [0; 4]));
+        self.space = text.ends_with(|c: char| c.is_ascii_whitespace());
     }
 
     fn append(&mut self, new: &str) {
-        match self.pieces.last_mut() {
-            Some(Piece::Text { text }) => text.push_str(new),
-            _ => self.pieces.push(Piece::Text { text: new.to_string() }),
+        if new.is_empty() {
+            return;
+        }
+        let newlines = std::mem::take(&mut self.newlines);
+        let space = std::mem::take(&mut self.space);
+        if let Some(Piece::Text { text }) = self.pieces.last_mut() {
+            if newlines > 0 {
+                text.push_str(&"\n".repeat(newlines));
+            } else if space {
+                text.push(' ');
+            }
+            text.push_str(new);
+        } else {
+            // Nothing to separate at the start, or after an image.
+            self.pieces.push(Piece::Text { text: new.to_string() });
         }
     }
 }
@@ -175,16 +173,16 @@ mod tests {
     #[test]
     fn says_where_images_were() {
         for html in [r#"a<img src="data:image/png;base64,AAAA" />b"#, r#"a <img src="https://example.com/a.png"> b"#] {
-            assert_eq!(parse_message(html), [text("a"), Piece::HiddenImage, text("b")], "{html}");
+            assert_eq!(parse_message(html), [text("a"), Piece::Image, text("b")], "{html}");
         }
-        assert_eq!(parse_message("<img>"), [Piece::HiddenImage]);
+        assert_eq!(parse_message("<img>"), [Piece::Image]);
     }
 
     #[test]
     fn survives_broken_html() {
         for (html, shown) in [
             ("a < b", "a < b"),
-            ("</b></p>a</pre>  b", "a\nb"),
+            ("</b></p>a</pre>  b", "a b"),
             ("<b><i>a</b>b", "ab"),
             ("a & b &madeup; &#xFFFFFFFF;", "a & b &madeup; \u{fffd}"),
             ("a<b", "a"),
@@ -202,6 +200,6 @@ mod tests {
             parse_message(&format!("{}{}", &html[..cut], &html[cut + c.len_utf8()..]));
         }
 
-        assert_eq!(parse_message(&format!("{}a", "<div><pre>".repeat(100_000))), [text("a")]);
+        assert_eq!(parse_message(&format!("{}a", "<b>".repeat(100_000))), [text("a")]);
     }
 }

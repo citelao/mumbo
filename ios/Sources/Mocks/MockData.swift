@@ -45,7 +45,7 @@ extension Message {
             ]),
             Message(time: ago(12), sender: quietFrend, pieces: [
                 .text(text: "my mic is broken so I'm just typing"),
-                .hiddenImage
+                .image
             ]),
             Message(time: ago(1), sender: frend, pieces: [
                 .text(text: "new version is out: mumble.info")

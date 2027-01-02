@@ -61,8 +61,8 @@ struct MessageRow: View {
                     Text(text)
                         .foregroundStyle(message.sender == .server ? .secondary : .primary)
                         .textSelection(.enabled)
-                case .hiddenImage:
-                    HiddenImage()
+                case .image:
+                    ImagePlaceholder()
                 }
             }
         }
@@ -70,7 +70,7 @@ struct MessageRow: View {
     }
 }
 
-struct HiddenImage: View {
+struct ImagePlaceholder: View {
     var body: some View {
         Label("This image can't be shown", systemImage: "photo.badge.exclamationmark")
             .font(.callout)
