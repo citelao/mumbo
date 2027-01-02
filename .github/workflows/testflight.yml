@@ -46,7 +46,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
+      # Reuse the cache from CI's `ios` job, which builds the same iPhone library.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          save-if: false
       - run: brew install xcodegen
       - run: npm run ios:generate
         env:

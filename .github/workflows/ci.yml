@@ -60,6 +60,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}
+          # PRs only read main's caches. If each PR saved its own, they'd overflow
+          # the 10 GB limit and evict main's, so everything would build from scratch.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: cargo test --workspace --locked
       # Lives here rather than in `frontend` because it reads the SDK checkout
@@ -111,6 +114,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # `tauri build` runs `npm run build` (tsc + vite) first. Bash on every OS:
       # Windows' default PowerShell can swallow the `--` before cargo's args.
@@ -132,6 +136,9 @@ jobs:
         with:
           targets: aarch64-apple-ios-sim,aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ios
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: brew install xcodegen
       - run: npm run ios:generate
       - run: >
