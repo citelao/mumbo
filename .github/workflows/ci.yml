@@ -51,7 +51,6 @@ jobs:
             '.github/workflows/release.yml' \
             '.vscode/**' \
             'contrib/**' \
-            'crates/mumble-messages/**' \
             'dev/**' \
             'fixtures/**' \
             'index.html' \
