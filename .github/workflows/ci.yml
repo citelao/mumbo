@@ -15,6 +15,63 @@ permissions:
   contents: read
 
 jobs:
+  # Decides which apps to build. Each lists the paths that can't affect it, so a new
+  # path builds everything until someone lists it here.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.changes.outputs.desktop }}
+      ios: ${{ steps.changes.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # with history and tags, to compare against
+      - id: changes
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # HEAD merges the PR into main, so its first parent is main.
+            desktop_base=HEAD^1
+            ios_base=HEAD^1
+          else
+            # Compare with the last build we published, not the last commit: that
+            # commit's build may have failed, or been skipped for a newer one.
+            desktop_base="$(git tag --list 'build-*' --sort=-version:refname | sed -n 1p)"
+            ios_base="$(git tag --list 'testflight-*' --sort=-version:refname | sed -n 1p)"
+          fi
+
+          desktop="$(.github/needs-build.sh "$desktop_base" \
+            '**/*.md' \
+            '**/.gitignore' \
+            '.github/workflows/testflight.yml' \
+            '.vscode/**' \
+            'contrib/**' \
+            'crates/mumbo-ffi/**' \
+            'dev/**' \
+            'ios/**' \
+            'scripts/ios-screenshots.mts')"
+          ios="$(.github/needs-build.sh "$ios_base" \
+            '**/*.md' \
+            '**/.gitignore' \
+            '.github/actions/linux-deps/**' \
+            '.github/workflows/release.yml' \
+            '.vscode/**' \
+            'contrib/**' \
+            'crates/mumble-messages/**' \
+            'dev/**' \
+            'fixtures/**' \
+            'index.html' \
+            'packaging/**' \
+            'public/**' \
+            'src/**' \
+            'src-tauri/**' \
+            'tsconfig*.json' \
+            'vite.config.ts')"
+
+          echo "desktop=$desktop (since ${desktop_base:-the beginning})"
+          echo "ios=$ios (since ${ios_base:-the beginning})"
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+
   frontend:
     runs-on: ubuntu-latest
     steps:
@@ -90,7 +147,8 @@ jobs:
   # (bundling, Info.plist merging, release-mode compile, platform-only code).
   # On main, `release` builds these instead.
   build:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -136,6 +194,8 @@ jobs:
 
   # Builds the native iOS app & runs its Swift tests in the Simulator.
   ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     # Not macos-latest: the Simulator below has to exist on the runner.
     runs-on: macos-26
     steps:
@@ -166,7 +226,8 @@ jobs:
   # Builds the flatpak from source in the GNOME SDK, as the release does.
   # On main, `release` builds it instead.
   flatpak:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     container:
       # Keep in sync with `runtime-version` in the manifest.
@@ -185,14 +246,17 @@ jobs:
   # From here down only runs on main. The installers build alongside the tests to
   # save time, but nothing is published unless the tests pass.
   release:
-    if: github.event_name == 'push'
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/release.yml
     # Needed for release.yml to read the secrets in its `Release` environment.
     secrets: inherit
 
   publish:
     needs: [frontend, rust, ios, release]
-    if: github.event_name == 'push'
+    # By default, a job is skipped if any job it needs was. Publish even if `ios`
+    # was skipped, but not if anything failed.
+    if: ${{ !failure() && !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -217,5 +281,7 @@ jobs:
   testflight:
     needs: [frontend, rust, ios]
     if: github.event_name == 'push'
+    permissions:
+      contents: write # to tag what it uploaded
     uses: ./.github/workflows/testflight.yml
     secrets: inherit
