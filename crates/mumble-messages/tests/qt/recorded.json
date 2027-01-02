@@ -1,0 +1,2252 @@
+{
+  "qt_version": "6.12.1",
+  "messages": [
+    {
+      "name": "image alone",
+      "html": "<img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" />",
+      "lines": [
+        [
+          {
+            "image": "shown"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image in a sentence",
+      "html": "one <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image inside a word",
+      "html": "one<img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" />two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image at the start",
+      "html": "<img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> one",
+      "lines": [
+        [
+          {
+            "image": "shown"
+          },
+          {
+            "text": " one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image at the end",
+      "html": "one <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" />",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "shown"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "images in a row",
+      "html": "one <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": " "
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image in a link",
+      "html": "one <a href=\"https://example.com\"><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /></a> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "shown",
+            "link": "https://example.com"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image and text in a link",
+      "html": "<a href=\"https://example.com\">one <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> two</a>",
+      "lines": [
+        [
+          {
+            "text": "one ",
+            "link": "https://example.com"
+          },
+          {
+            "image": "shown",
+            "link": "https://example.com"
+          },
+          {
+            "text": " two",
+            "link": "https://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image in a link that isn't allowed",
+      "html": "<a href=\"tel:123\">one <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> two</a>",
+      "lines": [
+        [
+          {
+            "text": "one \ufffc two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image in a list item",
+      "html": "<ul><li>one <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> two</li><li>three</li></ul>",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one "
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": " two"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image in a table cell",
+      "html": "<table><tr><td>one</td><td><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /></td><td>two</td></tr></table>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "image": "shown"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "image between line breaks",
+      "html": "one<br /><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /><br />two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "image": "shown"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image between blank lines",
+      "html": "one<br /><br /><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /><br /><br />two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "image": "shown"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image between paragraphs",
+      "html": "<p>one</p><p><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /></p><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "image": "shown"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image in preformatted text",
+      "html": "<pre>one  <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" />  two</pre>",
+      "lines": [
+        [
+          {
+            "text": "one  "
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": "  two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image in bold text",
+      "html": "<b>one <img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" /> two</b>",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image from the internet",
+      "html": "one <img src=\"https://example.com/a.png\" /> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "hidden"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image that is broken",
+      "html": "one <img src=\"data:image/png;base64,AAAA\" /> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "hidden"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image without a source",
+      "html": "one <img alt=\"a cat\" /> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "hidden"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "image that is an SVG",
+      "html": "one <img src=\"data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E\" /> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "image": "shown"
+          },
+          {
+            "text": " two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link",
+      "html": "see <a href=\"https://example.com\">this page</a> now",
+      "lines": [
+        [
+          {
+            "text": "see "
+          },
+          {
+            "text": "this page",
+            "link": "https://example.com"
+          },
+          {
+            "text": " now"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link to email",
+      "html": "<a href=\"mailto:a@example.com\">ask</a>",
+      "lines": [
+        [
+          {
+            "text": "ask",
+            "link": "mailto:a@example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link in capitals",
+      "html": "<a href=\"HTTPS://EXAMPLE.COM\">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "HTTPS://EXAMPLE.COM"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link with spaces around its address",
+      "html": "<a href=\" https://example.com \">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link with an invalid address",
+      "html": "<a href=\"https://exa mple.com:port\">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link to a Mumble server",
+      "html": "<a href=\"mumble://example.com\">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "mumble://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link to a channel",
+      "html": "<a href=\"channelid://1\">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "channelid://1"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link to a script",
+      "html": "one <a href=\"javascript:alert(1)\">two</a> three",
+      "lines": [
+        [
+          {
+            "text": "one two three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link to a phone number",
+      "html": "<a href=\"tel:123\">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link to a file",
+      "html": "<a href=\"file:///etc/passwd\">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link without a scheme",
+      "html": "<a href=\"//example.com\">one</a>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link without an address",
+      "html": "<a name=\"top\">one</a> <a href=\"\">two</a>",
+      "lines": [
+        [
+          {
+            "text": "one two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link with styles inside",
+      "html": "<a href=\"https://example.com\">one <b>two <i>three</i></b></a>",
+      "lines": [
+        [
+          {
+            "text": "one two three",
+            "link": "https://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link inside styles",
+      "html": "<b>one <a href=\"https://example.com\">two</a></b> three",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "text": "two",
+            "link": "https://example.com"
+          },
+          {
+            "text": " three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "links next to each other",
+      "html": "<a href=\"https://example.com\">one</a><a href=\"https://example.org\">two</a>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "https://example.com"
+          },
+          {
+            "text": "two",
+            "link": "https://example.org"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "links with a space between",
+      "html": "<a href=\"https://example.com\">one</a> <a href=\"https://example.com\">two</a>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "https://example.com"
+          },
+          {
+            "text": " "
+          },
+          {
+            "text": "two",
+            "link": "https://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link with spaces at its edges",
+      "html": "one<a href=\"https://example.com\"> two </a>three",
+      "lines": [
+        [
+          {
+            "text": "one"
+          },
+          {
+            "text": " two ",
+            "link": "https://example.com"
+          },
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link with spaces inside and out",
+      "html": "one <a href=\"https://example.com\"> two </a> three",
+      "lines": [
+        [
+          {
+            "text": "one "
+          },
+          {
+            "text": "two ",
+            "link": "https://example.com"
+          },
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link of only a space",
+      "html": "one<a href=\"https://example.com\"> </a>two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          },
+          {
+            "text": " ",
+            "link": "https://example.com"
+          },
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link with a line break",
+      "html": "<a href=\"https://example.com\">one<br />two</a>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "https://example.com"
+          }
+        ],
+        [
+          {
+            "text": "two",
+            "link": "https://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link around paragraphs",
+      "html": "<a href=\"https://example.com\"><p>one</p><p>two</p></a>three",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "https://example.com"
+          }
+        ],
+        [
+          {
+            "text": "two",
+            "link": "https://example.com"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link in a link",
+      "html": "<a href=\"https://example.com\">one <a href=\"https://example.org\">two</a> three</a>",
+      "lines": [
+        [
+          {
+            "text": "one ",
+            "link": "https://example.com"
+          },
+          {
+            "text": "two",
+            "link": "https://example.org"
+          },
+          {
+            "text": " three",
+            "link": "https://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link that isn't closed",
+      "html": "<a href=\"https://example.com\">one<p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "https://example.com"
+          }
+        ],
+        [
+          {
+            "text": "two",
+            "link": "https://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "line break",
+      "html": "one<br />two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "line break with spaces around",
+      "html": "one <br /> two",
+      "lines": [
+        [
+          {
+            "text": "one "
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "blank line",
+      "html": "one<br /><br />two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "line breaks at the start",
+      "html": "<br /><br />one",
+      "lines": [
+        [],
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "line break at the end",
+      "html": "one<br />",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "line breaks at the end",
+      "html": "one<br /><br />",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        []
+      ]
+    },
+    {
+      "name": "only a line break",
+      "html": "<br />",
+      "lines": [
+        [],
+        []
+      ]
+    },
+    {
+      "name": "paragraphs",
+      "html": "<p>one</p><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "paragraphs on their own lines",
+      "html": "<p>one</p>\n\n<p>two</p>\n",
+      "lines": [
+        [
+          {
+            "text": "one "
+          }
+        ],
+        [
+          {
+            "text": "two "
+          }
+        ]
+      ]
+    },
+    {
+      "name": "text around a paragraph",
+      "html": "one<p>two</p>three",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "empty paragraph",
+      "html": "<p>one</p><p></p><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "paragraph with only a space",
+      "html": "<p>one</p><p> </p><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "paragraph with only a line break",
+      "html": "<p>one</p><p><br /></p><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "paragraph with only a hard space",
+      "html": "<p>one</p><p>&nbsp;</p><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "\u00a0"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "line break at the end of a paragraph",
+      "html": "<p>one<br /></p><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "line break between paragraphs",
+      "html": "<p>one</p><br /><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "line break before a paragraph",
+      "html": "one<br /><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "nothing",
+      "html": "",
+      "lines": [
+        []
+      ]
+    },
+    {
+      "name": "only spaces",
+      "html": "  \n ",
+      "lines": [
+        []
+      ]
+    },
+    {
+      "name": "blocks in blocks",
+      "html": "<div>one<div>two<div>three</div>four</div>five</div>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "threefour"
+          }
+        ],
+        [
+          {
+            "text": "five"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "blocks that start together",
+      "html": "<div><div><p>one</p></div></div><div>two</div>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "quote",
+      "html": "one<blockquote>two<blockquote>three</blockquote></blockquote>four",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ],
+        [
+          {
+            "text": "four"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "headings",
+      "html": "<h1>one</h1>two<h3>three</h3><h6>four</h6>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ],
+        [
+          {
+            "text": "four"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "divider",
+      "html": "one<hr />two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "rule": true
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "divider between paragraphs",
+      "html": "<p>one</p><hr /><p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "rule": true
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "definitions",
+      "html": "<dl><dt>one</dt><dd>two</dd></dl>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "newer blocks",
+      "html": "<section>one</section><article>two</article><figure>three</figure>four",
+      "lines": [
+        [
+          {
+            "text": "onetwothreefour"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "centered",
+      "html": "<center>one</center>two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list",
+      "html": "<ul><li>one</li><li>two</li></ul>",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "numbered list",
+      "html": "<ol start=\"3\"><li>one</li><li>two</li></ol>",
+      "lines": [
+        [
+          {
+            "item": "3.",
+            "indent": 1
+          },
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "item": "4.",
+            "indent": 1
+          },
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list between text",
+      "html": "one<ul><li>two</li></ul>three",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list on several lines",
+      "html": "<ul>\n  <li>one</li>\n  <li>two</li>\n</ul>\n",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one "
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "two "
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list in a list",
+      "html": "<ul><li>one<ol><li>two</li></ol></li><li>three</li></ul>",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "item": "1.",
+            "indent": 2
+          },
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list right inside a list",
+      "html": "<ul><li>one</li><ul><li>two</li></ul></ul>",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 2
+          },
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list item with paragraphs",
+      "html": "<ul><li><p>one</p><p>two</p></li></ul>",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list item with a line break",
+      "html": "<ul><li>one<br />two</li></ul>",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "empty list item",
+      "html": "<ul><li>one</li><li></li><li>two</li></ul>",
+      "lines": [
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "list item without a list",
+      "html": "one<li>two</li>three",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "table",
+      "html": "<table><tr><td>one</td><td>two</td></tr><tr><td>three</td><td>four</td></tr></table>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ],
+        [
+          {
+            "text": "four"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "table between text",
+      "html": "one<table><tr><td>two</td></tr></table>three",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "table with a header",
+      "html": "<table><thead><tr><th>one</th><th>two</th></tr></thead><tbody><tr><td>three</td><td>four</td></tr></tbody></table>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ],
+        [
+          {
+            "text": "four"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "table with a caption",
+      "html": "<table><caption>one</caption><tr><td>two</td></tr></table>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "table with an empty cell",
+      "html": "<table><tr><td>one</td><td></td><td>two</td></tr></table>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "table with paragraphs in its cells",
+      "html": "<table><tr><td><p>one</p><p>two</p></td><td><p>three</p></td></tr></table>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "table on several lines",
+      "html": "<table>\n  <tr>\n    <td>one</td>\n    <td>two</td>\n  </tr>\n</table>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "name": "spaces in a row",
+      "html": "  one \n\t two  ",
+      "lines": [
+        [
+          {
+            "text": "one two "
+          }
+        ]
+      ]
+    },
+    {
+      "name": "spaces around styles",
+      "html": "one <b> two </b> three",
+      "lines": [
+        [
+          {
+            "text": "one two three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "spaces only in a style",
+      "html": "one<b> </b>two",
+      "lines": [
+        [
+          {
+            "text": "one two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "hard spaces",
+      "html": "one&nbsp;&nbsp;two",
+      "lines": [
+        [
+          {
+            "text": "one\u00a0\u00a0two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "hard spaces at the edges",
+      "html": "&nbsp;one&nbsp;",
+      "lines": [
+        [
+          {
+            "text": "\u00a0one\u00a0"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "hard space next to a space",
+      "html": "one &nbsp; two",
+      "lines": [
+        [
+          {
+            "text": "one \u00a0 two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "wide space",
+      "html": "one&#x3000;&#x3000;two",
+      "lines": [
+        [
+          {
+            "text": "one two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted",
+      "html": "<pre>one  two\n  three</pre>four",
+      "lines": [
+        [
+          {
+            "text": "one  two"
+          }
+        ],
+        [
+          {
+            "text": "  three"
+          }
+        ],
+        [
+          {
+            "text": "four"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted with line breaks at its edges",
+      "html": "<pre>\none\n</pre>two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted with two line breaks at its start",
+      "html": "<pre>\n\none</pre>",
+      "lines": [
+        [],
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted with a blank line",
+      "html": "<pre>one\n\ntwo</pre>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted with a trailing space",
+      "html": "<pre>one  </pre>two",
+      "lines": [
+        [
+          {
+            "text": "one  "
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted with a tab",
+      "html": "<pre>one\ttwo</pre>",
+      "lines": [
+        [
+          {
+            "text": "one\ttwo"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted with styles inside",
+      "html": "<pre>one <b> two</b>\n<i>  three</i></pre>",
+      "lines": [
+        [
+          {
+            "text": "one  two"
+          }
+        ],
+        [
+          {
+            "text": "  three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "preformatted with CSS",
+      "html": "<p style=\"white-space: pre-wrap\">one  two\n  three</p>",
+      "lines": [
+        [
+          {
+            "text": "one  two"
+          }
+        ],
+        [
+          {
+            "text": "  three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "entities",
+      "html": "&lt;b&gt; &amp; &quot;one&quot; &#39;two&#39; &eacute; &#x1F44B;",
+      "lines": [
+        [
+          {
+            "text": "<b> & \"one\" 'two' \u00e9 \ud83d\udc4b"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "entities without a semicolon",
+      "html": "&lt one &amp two &copy three",
+      "lines": [
+        [
+          {
+            "text": "&lt one &amp two &copy three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "entity that doesn't exist",
+      "html": "one &madeup; two & three",
+      "lines": [
+        [
+          {
+            "text": "one &madeup; two & three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "entity of a line break",
+      "html": "one&#10;two",
+      "lines": [
+        [
+          {
+            "text": "one two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "emoji",
+      "html": "\ud83d\udc4b\ud83c\udffd one \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67",
+      "lines": [
+        [
+          {
+            "text": "\ud83d\udc4b\ud83c\udffd one \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "soft hyphen and zero-width space",
+      "html": "one&shy;two&#8203;three",
+      "lines": [
+        [
+          {
+            "text": "one\u00adtwo\u200bthree"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "comment",
+      "html": "one<!-- two -->three",
+      "lines": [
+        [
+          {
+            "text": "onethree"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "comment that isn't closed",
+      "html": "one<!-- two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "style",
+      "html": "<style>p { color: red; }</style>one",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "script",
+      "html": "one<script>alert('<b>two</b>')</script>three",
+      "lines": [
+        [
+          {
+            "text": "onethree"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "title",
+      "html": "<head><title>one</title></head><body>two</body>",
+      "lines": [
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "title without a head",
+      "html": "<title>one</title>two",
+      "lines": [
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "hidden with CSS",
+      "html": "one<span style=\"display: none\">two</span>three",
+      "lines": [
+        [
+          {
+            "text": "onetwothree"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "unknown tag",
+      "html": "one <madeup>two</madeup> three",
+      "lines": [
+        [
+          {
+            "text": "one two three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "form controls",
+      "html": "<textarea>one</textarea> <button>two</button> <select><option>three</option><option>four</option></select>",
+      "lines": [
+        [
+          {
+            "text": "one two threefour"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "video",
+      "html": "one<video src=\"https://example.com/a.mp4\">two</video>three",
+      "lines": [
+        [
+          {
+            "text": "onetwothree"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "plain text",
+      "html": "one\ntwo",
+      "lines": [
+        [
+          {
+            "text": "one two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "text that looks like a tag",
+      "html": "one < two > three",
+      "lines": [
+        [
+          {
+            "text": "one three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "tags closed in the wrong order",
+      "html": "<b>one <i>two</b> three</i>",
+      "lines": [
+        [
+          {
+            "text": "one two three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "tags closed but not opened",
+      "html": "</b></p>one</div>two",
+      "lines": [
+        [
+          {
+            "text": "onetwo"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "tags that aren't closed",
+      "html": "<p>one<p>two<div><b>three",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "tag that is cut off",
+      "html": "one <b",
+      "lines": [
+        [
+          {
+            "text": "one "
+          }
+        ]
+      ]
+    },
+    {
+      "name": "link that is cut off",
+      "html": "one <a href=\"https://example.com",
+      "lines": [
+        [
+          {
+            "text": "one "
+          }
+        ]
+      ]
+    },
+    {
+      "name": "attributes without quotes",
+      "html": "<a href=https://example.com>one</a>",
+      "lines": [
+        [
+          {
+            "text": "one",
+            "link": "https://example.com"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "Qt document",
+      "html": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\np, li { white-space: pre-wrap; }\nhr { height: 1px; border-width: 0; }\nli.unchecked::marker { content: \"\\2610\"; }\nli.checked::marker { content: \"\\2612\"; }\n</style></head><body style=\" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;\">\n<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">one <span style=\" font-weight:700;\">two</span></p>\n<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">three</p></body></html>",
+      "lines": [
+        [
+          {
+            "text": "one two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "Qt document with a blank line",
+      "html": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\np, li { white-space: pre-wrap; }\nhr { height: 1px; border-width: 0; }\nli.unchecked::marker { content: \"\\2610\"; }\nli.checked::marker { content: \"\\2612\"; }\n</style></head><body style=\" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;\">\n<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">one</p>\n<p style=\"-qt-paragraph-type:empty; margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><br /></p>\n<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">two</p></body></html>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "Qt document with spaces in a row",
+      "html": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\np, li { white-space: pre-wrap; }\nhr { height: 1px; border-width: 0; }\nli.unchecked::marker { content: \"\\2610\"; }\nli.checked::marker { content: \"\\2612\"; }\n</style></head><body style=\" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;\">\n<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">one   two</p></body></html>",
+      "lines": [
+        [
+          {
+            "text": "one   two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "Qt document with a list",
+      "html": "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\np, li { white-space: pre-wrap; }\nhr { height: 1px; border-width: 0; }\nli.unchecked::marker { content: \"\\2610\"; }\nli.checked::marker { content: \"\\2612\"; }\n</style></head><body style=\" font-family:'Sans Serif'; font-size:9pt; font-weight:400; font-style:normal;\">\n<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">one</p>\n<ul style=\"margin-top: 0px; margin-bottom: 0px; margin-left: 0px; margin-right: 0px; -qt-list-indent: 1;\">\n<li style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">two</li>\n<li style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\">three</li></ul></body></html>",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "item": "\u2022",
+            "indent": 1
+          },
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "desktop: image",
+      "html": "<br /><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=\" />",
+      "lines": [
+        [],
+        [
+          {
+            "image": "shown"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "desktop: pasted link",
+      "html": "<a href=\"https://example.com/?a=1&amp;b=2\">https://example.com/?a=1&amp;b=2</a>",
+      "lines": [
+        [
+          {
+            "text": "https://example.com/?a=1&b=2",
+            "link": "https://example.com/?a=1&b=2"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "desktop: Markdown heading",
+      "html": "<h1>one</h1><br/>two",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "desktop: Markdown quote",
+      "html": "one<br/><div><i>two<br/>three</i></div><br/>four",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "four"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "desktop: Markdown code",
+      "html": "one<br/><pre>two  three\n  four</pre><br/>five",
+      "lines": [
+        [
+          {
+            "text": "one"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two  three"
+          }
+        ],
+        [
+          {
+            "text": "  four"
+          }
+        ],
+        [],
+        [
+          {
+            "text": "five"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "desktop: message window",
+      "html": "one <span style=\"font-weight:700\">two</span>\n<p>three</p>",
+      "lines": [
+        [
+          {
+            "text": "one two "
+          }
+        ],
+        [
+          {
+            "text": "three"
+          }
+        ]
+      ]
+    },
+    {
+      "name": "desktop: message window with a blank line",
+      "html": "one\n<p style=\"-qt-paragraph-type:empty\"><br/></p>\n<p>two</p>",
+      "lines": [
+        [
+          {
+            "text": "one "
+          }
+        ],
+        [],
+        [
+          {
+            "text": "two"
+          }
+        ]
+      ]
+    }
+  ]
+}
