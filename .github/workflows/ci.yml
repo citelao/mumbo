@@ -5,9 +5,14 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a PR cancels its old run. On main, runs queue instead, so that one
+# is never stopped partway through publishing. Only the newest waits in the queue.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   frontend:
@@ -83,7 +88,9 @@ jobs:
 
   # Builds the app bundle for each platform, catching failures tests don't
   # (bundling, Info.plist merging, release-mode compile, platform-only code).
+  # On main, `release` builds these instead.
   build:
+    if: github.event_name == 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -109,12 +116,13 @@ jobs:
       - run: npm ci
 
       - uses: dtolnay/rust-toolchain@stable
-      # Key on the exact runner: the default key only has "Linux", so 22.04
-      # jobs would reuse C objects built against a newer glibc.
+      # Saved by release.yml, on main. The key has the exact runner because the
+      # default only has "Linux", so 22.04 jobs would reuse C objects built
+      # against a newer glibc.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: build-${{ matrix.os }}
+          save-if: false
 
       # `tauri build` runs `npm run build` (tsc + vite) first. Bash on every OS:
       # Windows' default PowerShell can swallow the `--` before cargo's args.
@@ -146,7 +154,8 @@ jobs:
           -destination 'platform=iOS Simulator,name=iPhone Air'
 
       # The tests above are a Debug build for the Simulator. This is the build
-      # TestFlight gets, minus signing, so it needs no secrets.
+      # TestFlight gets, minus signing, so it needs no secrets. Main runs it too, to
+      # put the iPhone library in the cache that PRs and TestFlight restore.
       - name: Archive for iPhone, unsigned
         run: >
           xcodebuild archive -project ios/Mumbo.xcodeproj -scheme Mumbo
@@ -155,7 +164,9 @@ jobs:
       - run: python3 ios/check-archive.py "$RUNNER_TEMP/Mumbo.xcarchive"
 
   # Builds the flatpak from source in the GNOME SDK, as the release does.
+  # On main, `release` builds it instead.
   flatpak:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     container:
       # Keep in sync with `runtime-version` in the manifest.
@@ -170,3 +181,41 @@ jobs:
           manifest-path: packaging/flatpak/com.citelao.mumbo.yml
           cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/**', 'Cargo.lock', 'package-lock.json') }}
           upload-artifact: false
+
+  # From here down only runs on main. The installers build alongside the tests to
+  # save time, but nothing is published unless the tests pass.
+  release:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/release.yml
+    # Needed for release.yml to read the secrets in its `Release` environment.
+    secrets: inherit
+
+  publish:
+    needs: [frontend, rust, ios, release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: staged
+          merge-multiple: true
+
+      # Not checked out, so point gh at the repo explicitly.
+      - name: Create release
+        run: |
+          gh release create "build-$GITHUB_RUN_NUMBER" staged/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "mumbo ${GITHUB_SHA:0:7}" \
+            --generate-notes \
+            --latest
+
+  testflight:
+    needs: [frontend, rust, ios]
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/testflight.yml
+    secrets: inherit
