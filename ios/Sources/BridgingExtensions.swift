@@ -1,3 +1,5 @@
+import Foundation
+
 extension User: Identifiable {
     public var id: UInt32 { session }
 }
@@ -66,6 +68,17 @@ extension Audience {
         case (.direct(let recipients), .direct(let others)):
             recipients.map(\.session) == others.map(\.session)
         default: self == other
+        }
+    }
+}
+
+extension AttributedString {
+    init(_ spans: [TextSpan]) {
+        self.init()
+        for span in spans {
+            var new = AttributedString(span.text)
+            new.link = span.link.flatMap { URL(string: $0) }
+            append(new)
         }
     }
 }

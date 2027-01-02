@@ -573,7 +573,8 @@ mod tests {
         them.client.send_channel_message("1 &lt; 2<br />ok".to_string(), None).unwrap();
         let message = next_message(&us, 0, &their_name).await;
         assert_eq!(message.audience, chat::Audience::Channel);
-        assert_eq!(message.pieces, [chat::MessagePiece::Text { text: "1 < 2\nok".to_string() }]);
+        let span = chat::TextSpan { text: "1 < 2\nok".to_string(), link: None };
+        assert_eq!(message.blocks, [chat::MessageBlock::Text { spans: vec![span] }]);
 
         let count = us.messages_after(0).len();
         let our_session = us.users().iter().find(|user| user.is_me).unwrap().session;

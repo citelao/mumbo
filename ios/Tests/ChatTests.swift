@@ -89,8 +89,18 @@ struct AudienceTests {
     }
 }
 
+struct TextSpanTests {
+    @Test func linksOnlyTheirOwnText() {
+        let text = AttributedString([
+            TextSpan(text: "see "), TextSpan(text: "this", link: "https://example.com/?a=1")
+        ])
+        #expect(String(text.characters) == "see this")
+        #expect(text.runs.map(\.link) == [nil, URL(string: "https://example.com/?a=1")])
+    }
+}
+
 let frend = Sender.user(user: user(2))
 
 func message(_ text: String, from sender: Sender = frend, to audience: Audience = .channel) -> Message {
-    Message(time: .now, sender: sender, audience: audience, pieces: [.text(text: text)])
+    Message(time: .now, sender: sender, audience: audience, blocks: [.text(spans: [TextSpan(text: text)])])
 }

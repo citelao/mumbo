@@ -1,4 +1,4 @@
-//! Turns the HTML of a received message into pieces an app can draw itself,
+//! Turns the HTML of a received message into blocks an app can draw itself,
 //! without a web view.
 //!
 //! Anyone on the server can send us any HTML. We only read it: nothing here runs
@@ -7,15 +7,26 @@
 use ego_tree::iter::Edge;
 use html5ever::local_name;
 use scraper::{Html, Node, node::Element};
+use url::Url;
 
+/// Part of a message. Blocks go below each other.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Piece {
-    Text { text: String },
+pub enum Block {
+    /// One or more lines of text.
+    Text { spans: Vec<Span> },
     /// An image, which we can't show yet.
     Image,
 }
 
-pub fn parse_message(html: &str) -> Vec<Piece> {
+/// Some text that's all the same link, or not a link.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub text: String,
+    /// Always http, https or mailto.
+    pub link: Option<String>,
+}
+
+pub fn parse_message(html: &str) -> Vec<Block> {
     let html = Html::parse_document(html);
     let mut reader = Reader::default();
     // Visits each element twice, before and after its contents. It isn't
@@ -34,7 +45,7 @@ pub fn parse_message(html: &str) -> Vec<Piece> {
             }
         }
     }
-    reader.pieces
+    reader.blocks
 }
 
 /// Whether an element has one of these HTML tags. `local_name!` only knows real HTML
@@ -85,7 +96,9 @@ fn is_preformatted(element: &Element) -> bool {
 
 #[derive(Default)]
 struct Reader {
-    pieces: Vec<Piece>,
+    blocks: Vec<Block>,
+    /// Where the link we're in goes.
+    link: Option<String>,
     /// How many hidden elements we're in.
     hidden: usize,
     /// How many preformatted elements we're in.
@@ -104,10 +117,11 @@ impl Reader {
         match element.name.local {
             _ if is_hidden(element) => self.hidden += 1,
             _ if is_preformatted(element) => self.pre += 1,
+            local_name!("a") => self.link = element.attr("href").and_then(allowed_link),
             local_name!("br") => self.newlines += 1,
             local_name!("td") | local_name!("th") => self.space = true,
             local_name!("img") => {
-                self.pieces.push(Piece::Image);
+                self.blocks.push(Block::Image);
                 self.newlines = 0; // images get a line of their own anyway
                 self.space = false;
             }
@@ -122,6 +136,7 @@ impl Reader {
         match element.name.local {
             _ if is_hidden(element) => self.hidden -= 1,
             _ if is_preformatted(element) => self.pre -= 1,
+            local_name!("a") => self.link = None, // links can't be inside each other
             _ => {}
         }
     }
@@ -152,26 +167,55 @@ impl Reader {
         }
         let newlines = std::mem::take(&mut self.newlines);
         let space = std::mem::take(&mut self.space);
-        if let Some(Piece::Text { text }) = self.pieces.last_mut() {
+        // Nothing to separate at the start, or after an image.
+        if let Some(Block::Text { spans }) = self.blocks.last() {
+            // The gap before or after a link isn't part of it.
+            let in_link = spans.last().is_some_and(|last| last.link == self.link);
+            let link = if in_link { self.link.clone() } else { None };
             if newlines > 0 {
-                text.push_str(&"\n".repeat(newlines));
+                self.push(&"\n".repeat(newlines), link);
             } else if space {
-                text.push(' ');
+                self.push(" ", link);
             }
-            text.push_str(new);
-        } else {
-            // Nothing to separate at the start, or after an image.
-            self.pieces.push(Piece::Text { text: new.to_string() });
+        }
+        self.push(new, self.link.clone());
+    }
+
+    fn push(&mut self, text: &str, link: Option<String>) {
+        if !matches!(self.blocks.last(), Some(Block::Text { .. })) {
+            self.blocks.push(Block::Text { spans: Vec::new() });
+        }
+        let Some(Block::Text { spans }) = self.blocks.last_mut() else { unreachable!() };
+        match spans.last_mut() {
+            Some(last) if last.link == link => last.text.push_str(text),
+            _ => spans.push(Span { text: text.to_string(), link }),
         }
     }
+}
+
+/// Only links to websites and email, like on desktop (`openChatLink`). Anyone can
+/// send us a link, and its text can say it goes somewhere else. Tapping one with
+/// another scheme could act in another app, e.g. run a shortcut or start a call.
+fn allowed_link(href: &str) -> Option<String> {
+    let url = Url::parse(href).ok()?;
+    // Not `href`, which other code might read differently from how we just did.
+    matches!(url.scheme(), "http" | "https" | "mailto").then(|| url.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn text(text: &str) -> Piece {
-        Piece::Text { text: text.to_string() }
+    fn text(text: &str) -> Block {
+        Block::Text { spans: vec![plain(text)] }
+    }
+
+    fn plain(text: &str) -> Span {
+        Span { text: text.to_string(), link: None }
+    }
+
+    fn link(text: &str, url: &str) -> Span {
+        Span { text: text.to_string(), link: Some(url.to_string()) }
     }
 
     #[test]
@@ -190,7 +234,6 @@ mod tests {
             ("<table><caption>one</caption><tr><td>two</td><td>three</td></tr></table>", "one\ntwo three"),
             ("<xmp>a  <b></xmp>c", "a  <b>\nc"),
             ("<textarea>one</textarea><datalist>two</datalist>", "one"),
-            (r#"see <a href="https://example.com">this <b>page</b></a>."#, "see this page."),
         ] {
             assert_eq!(parse_message(html), [text(shown)], "{html}");
         }
@@ -208,11 +251,47 @@ mod tests {
     }
 
     #[test]
+    fn keeps_links_to_websites_and_email() {
+        assert_eq!(
+            parse_message(r#"see <a href="https://example.com/?a=1&amp;b=2">this <b>page</b></a> or <a href="MAILTO:a@example.com">ask</a>"#),
+            [Block::Text {
+                spans: vec![
+                    plain("see "),
+                    link("this page", "https://example.com/?a=1&b=2"),
+                    plain(" or "),
+                    link("ask", "mailto:a@example.com"),
+                ]
+            }]
+        );
+    }
+
+    #[test]
+    fn reads_links_like_a_browser() {
+        for href in ["https://example.com/a", " HTTPS://Example.com/a ", "ht\ntps://example.com/a", "https:example.com/a"] {
+            let html = format!(r#"<a href="{href}">x</a>"#);
+            let spans = vec![link("x", "https://example.com/a")];
+            assert_eq!(parse_message(&html), [Block::Text { spans }], "{href:?}");
+        }
+    }
+
+    #[test]
+    fn other_links_are_just_text() {
+        for href in [
+            "javascript:alert(1)", " JavaScript:alert(1)", "java\nscript:alert(1)", "&#106;avascript:alert(1)",
+            "file:///etc/passwd", "tel:123", "mumble://example.com", "//example.com", "/path", "",
+            "data:text/html,https://example.com", "https://", "https://exa mple.com", "https://example.com:port",
+        ] {
+            assert_eq!(parse_message(&format!(r#"<a href="{href}">x</a>"#)), [text("x")], "{href}");
+        }
+        assert_eq!(parse_message("<a>x</a>"), [text("x")]);
+    }
+
+    #[test]
     fn says_where_images_were() {
         for html in [r#"a<img src="data:image/png;base64,AAAA" />b"#, r#"a <img src="https://example.com/a.png"> b"#] {
-            assert_eq!(parse_message(html), [text("a"), Piece::Image, text("b")], "{html}");
+            assert_eq!(parse_message(html), [text("a"), Block::Image, text("b")], "{html}");
         }
-        assert_eq!(parse_message("<img>"), [Piece::Image]);
+        assert_eq!(parse_message("<img>"), [Block::Image]);
     }
 
     #[test]
