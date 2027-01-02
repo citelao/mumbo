@@ -15,8 +15,9 @@ permissions:
   contents: read
 
 jobs:
-  # Decides which apps to build. Each lists the paths that can't affect it, so a new
-  # path builds everything until someone lists it here.
+  # Decides which apps a PR needs to build. Each lists the paths that can't affect it,
+  # so a new path builds everything until someone lists it here. Main always builds
+  # everything, so a mistake here can't stop a change from shipping.
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -25,21 +26,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # with history and tags, to compare against
+          fetch-depth: 2 # with the parent commit, to compare against
       - id: changes
         run: |
+          base="" # build everything
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # HEAD merges the PR into main, so its first parent is main.
-            desktop_base=HEAD^1
-            ios_base=HEAD^1
-          else
-            # Compare with the last build we published, not the last commit: that
-            # commit's build may have failed, or been skipped for a newer one.
-            desktop_base="$(git tag --list 'build-*' --sort=-version:refname | sed -n 1p)"
-            ios_base="$(git tag --list 'testflight-*' --sort=-version:refname | sed -n 1p)"
+            base=HEAD^1 # HEAD merges the PR into main, so its first parent is main
           fi
 
-          desktop="$(.github/needs-build.sh "$desktop_base" \
+          desktop="$(.github/needs-build.sh "$base" \
             '**/*.md' \
             '**/.gitignore' \
             '.github/workflows/testflight.yml' \
@@ -49,7 +44,7 @@ jobs:
             'dev/**' \
             'ios/**' \
             'scripts/ios-screenshots.mts')"
-          ios="$(.github/needs-build.sh "$ios_base" \
+          ios="$(.github/needs-build.sh "$base" \
             '**/*.md' \
             '**/.gitignore' \
             '.github/actions/linux-deps/**' \
@@ -67,10 +62,8 @@ jobs:
             'tsconfig*.json' \
             'vite.config.ts')"
 
-          echo "desktop=$desktop (since ${desktop_base:-the beginning})"
-          echo "ios=$ios (since ${ios_base:-the beginning})"
-          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
-          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
+          echo "ios=$ios" | tee -a "$GITHUB_OUTPUT"
 
   frontend:
     runs-on: ubuntu-latest
@@ -246,17 +239,14 @@ jobs:
   # From here down only runs on main. The installers build alongside the tests to
   # save time, but nothing is published unless the tests pass.
   release:
-    needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.desktop == 'true'
+    if: github.event_name == 'push'
     uses: ./.github/workflows/release.yml
     # Needed for release.yml to read the secrets in its `Release` environment.
     secrets: inherit
 
   publish:
     needs: [frontend, rust, ios, release]
-    # By default, a job is skipped if any job it needs was. Publish even if `ios`
-    # was skipped, but not if anything failed.
-    if: ${{ !failure() && !cancelled() && needs.release.result == 'success' }}
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -281,7 +271,5 @@ jobs:
   testflight:
     needs: [frontend, rust, ios]
     if: github.event_name == 'push'
-    permissions:
-      contents: write # to tag what it uploaded
     uses: ./.github/workflows/testflight.yml
     secrets: inherit
