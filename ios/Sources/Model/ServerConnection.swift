@@ -50,14 +50,14 @@ final class ServerConnection {
     /// Why the connection ended, once it has.
     private(set) var endReason: String?
 
-    /// Whether the system ended the call, e.g. because we tapped End on its call screen.
-    private(set) var hasLeft = false
+    /// Whether the call ended normally, as when we tap End on the system's call screen.
+    private(set) var hasHungUp = false
 
     /// `nil` only while opening.
     private var session: (any SessionProtocol)?
     private let makePlayer: MakePlayer
     private var voicePlayer: (any Player)?
-    private var hasPlayedOurJoin = false
+    private var hasHadCallAudio = false
 
     /// These are set once we've started leaving.
     private var leaveSound: Task<Void, Never>?
@@ -205,8 +205,8 @@ extension ServerConnection : SystemCallDelegate {
         startPlayer()
 
         // The audio also starts again after a phone call, but we only joined once.
-        if !hasPlayedOurJoin {
-            hasPlayedOurJoin = true
+        if !hasHadCallAudio {
+            hasHadCallAudio = true
             play(.join)
         }
     }
@@ -217,8 +217,15 @@ extension ServerConnection : SystemCallDelegate {
         refresh()
     }
 
-    func callEnded() async {
-        if endReason == nil { hasLeft = true } // otherwise we were dropped, and should say why
+    func callEnded(reason: String?) async {
+        // iOS doesn't say why it ends a call, so we can't tell a hang-up from a failure. But without any
+        // audio we never really joined, so say that much, whoever ended it.
+        let reason = reason ?? (hasHadCallAudio ? nil : "Call failed to start. Try joining again.")
+        if leaving == nil, let reason {
+            ended(reason: reason)
+        } else if endReason == nil {
+            hasHungUp = true // otherwise we were dropped, and should say why
+        }
         disconnect()
         await leaveSound?.value
     }

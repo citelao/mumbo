@@ -8,8 +8,9 @@ protocol SystemCallDelegate: AnyObject {
     func callAudioStarted(session: AVAudioSession)
     func callMuted(_ muted: Bool) throws
 
-    /// iOS keeps the audio on until this returns.
-    func callEnded() async
+    /// iOS keeps the audio on until this returns. `reason` is `nil` if iOS asked us to end it, which
+    /// is usually because we tapped End on the call screen.
+    func callEnded(reason: String?) async
 }
 
 @MainActor
@@ -97,7 +98,7 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
             action.fail()
             Self.logger.error("Call start failed: \(error, privacy: .public)")
             id = nil
-            Task { await delegate?.callEnded() }
+            Task { await delegate?.callEnded(reason: "Couldn't start the call: \(error.displayMessage)") }
         }
     }
 
@@ -115,7 +116,7 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
 
         id = nil // first, so the delegate doesn't ask to end it again
         Task {
-            await delegate?.callEnded()
+            await delegate?.callEnded(reason: nil)
             action.fulfill() // last, since iOS then turns the audio off
         }
     }
@@ -144,6 +145,6 @@ final class SystemCall: NSObject, @MainActor CXProviderDelegate {
     func providerDidReset(_ provider: CXProvider) {
         guard id != nil else { return }
         id = nil
-        Task { await delegate?.callEnded() }
+        Task { await delegate?.callEnded(reason: "iOS ended the call.") }
     }
 }
