@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use mumble_messages::received::{Piece, parse_message};
 use mumbo_sdk::state::{ChatTextMessage, MumbleState, ServerTextMessage, TextMessage};
 
 use crate::User;
@@ -10,8 +11,7 @@ use crate::User;
 pub struct Message {
     pub time: SystemTime,
     pub sender: Sender,
-    /// HTML, exactly as it was sent.
-    pub text: String,
+    pub pieces: Vec<MessagePiece>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
@@ -22,6 +22,23 @@ pub enum Sender {
     User { user: User },
     /// They left before we could read the message, so we don't know who they were.
     Unknown,
+}
+
+/// Part of a message. Each goes on its own line.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum MessagePiece {
+    Text { text: String },
+    /// An image, which we can't show yet.
+    Image,
+}
+
+impl From<Piece> for MessagePiece {
+    fn from(piece: Piece) -> Self {
+        match piece {
+            Piece::Text { text } => Self::Text { text },
+            Piece::Image => Self::Image,
+        }
+    }
 }
 
 /// The messages so far.
@@ -55,10 +72,11 @@ impl ChatLog {
                     (timestamp, Sender::Server, content)
                 }
             };
+            let pieces: Vec<_> = parse_message(content).into_iter().map(MessagePiece::from).collect();
             // Servers without a welcome message can send an empty one. Hide it, or chat would
             // start with a row that says "Server" and nothing else.
-            if !content.is_empty() {
-                self.messages.push(Message { time: (*timestamp).into(), sender, text: content.clone() });
+            if !pieces.is_empty() {
+                self.messages.push(Message { time: (*timestamp).into(), sender, pieces });
             }
         }
         self.read = all.len();
@@ -118,10 +136,10 @@ mod tests {
 
     #[test]
     fn starts_with_the_welcome_message_if_there_is_one() {
-        let messages = ChatLog::new(&joined("Welcome!")).messages_after(0);
+        let messages = ChatLog::new(&joined("<b>Welcome!</b>")).messages_after(0);
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].sender, Sender::Server);
-        assert_eq!(messages[0].text, "Welcome!");
+        assert_eq!(messages[0].pieces, [MessagePiece::Text { text: "Welcome!".to_string() }]);
 
         assert_eq!(ChatLog::new(&joined("")).messages_after(0), []);
     }

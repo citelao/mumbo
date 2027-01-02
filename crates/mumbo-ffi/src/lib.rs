@@ -570,9 +570,9 @@ mod tests {
         let (us, _) = connect_to_chat("us").await;
         let (them, their_name) = connect_to_chat("them").await;
 
-        them.client.send_channel_message("hello".to_string(), None).unwrap();
+        them.client.send_channel_message("1 &lt; 2<br />ok".to_string(), None).unwrap();
         let message = next_message(&us, 0, &their_name).await;
-        assert_eq!(message.text, "hello");
+        assert_eq!(message.pieces, [chat::MessagePiece::Text { text: "1 < 2\nok".to_string() }]);
     }
 
     /// How late one client hears each of 5 phrases from another, in ms, or
