@@ -236,6 +236,23 @@ jobs:
           cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/**', 'Cargo.lock', 'package-lock.json') }}
           upload-artifact: false
 
+  # The one check that main requires before merging, so add any new PR job to `needs`.
+  # Requiring the others by name doesn't work: GitHub counts a skipped job as passing,
+  # even if it was skipped because `changes` failed, and a skipped matrix job never
+  # reports its per-OS names, so a PR would wait for them forever.
+  ci-ok:
+    needs: [changes, frontend, rust, build, ios, flatpak]
+    # Without `always()`, a failure above would skip this too, which counts as passing.
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+          PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+        run: |
+          echo "$RESULTS"
+          [ "$PASSED" = true ]
+
   # From here down only runs on main. The installers build alongside the tests to
   # save time, but nothing is published unless the tests pass.
   release:
