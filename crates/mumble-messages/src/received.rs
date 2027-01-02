@@ -36,18 +36,42 @@ pub fn parse_message(html: &str) -> Vec<Piece> {
     reader.pieces
 }
 
-/// Elements whose contents aren't for reading.
-fn is_hidden(element: &Element) -> bool {
-    matches!(element.name(), "script" | "style" | "title" | "textarea" | "noscript")
-}
+// How browsers show each element, from the HTML standard's default stylesheet:
+// https://html.spec.whatwg.org/multipage/rendering.html. We treat anything else
+// as part of the line it's in, so we'd still show its text.
 
-/// Elements that go on their own lines.
-fn is_block(element: &Element) -> bool {
+/// `display: none`.
+fn is_hidden(element: &Element) -> bool {
     matches!(
         element.name(),
-        "p" | "div" | "li" | "ul" | "ol" | "tr" | "table" | "blockquote" | "pre" | "hr" | "h1" | "h2" | "h3" | "h4"
-            | "h5" | "h6"
+        "area" | "base" | "basefont" | "datalist" | "head" | "link" | "meta" | "noembed" | "noframes" | "param" | "rp"
+            | "script" | "style" | "template" | "title"
+            // Only if scripts can run, but the parser assumes they can.
+            | "noscript"
     )
+}
+
+/// `display: block`, or another value that starts a new line.
+fn is_block(element: &Element) -> bool {
+    is_preformatted(element) || matches!(
+        element.name(),
+        // The page and flow content
+        "html" | "body" | "address" | "blockquote" | "center" | "dialog" | "div" | "figure" | "figcaption" | "footer"
+            | "form" | "header" | "hr" | "legend" | "main" | "p" | "search"
+            // Sections and headings
+            | "article" | "aside" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hgroup" | "nav" | "section"
+            // Lists
+            | "dir" | "dd" | "dl" | "dt" | "menu" | "ol" | "ul" | "li"
+            // Tables
+            | "table" | "caption" | "colgroup" | "col" | "thead" | "tbody" | "tfoot" | "tr"
+            // Form controls and details
+            | "fieldset" | "details" | "summary" | "optgroup" | "option"
+    )
+}
+
+/// `white-space: pre`, where spaces and line breaks count.
+fn is_preformatted(element: &Element) -> bool {
+    matches!(element.name(), "listing" | "plaintext" | "pre" | "xmp")
 }
 
 #[derive(Default)]
@@ -55,7 +79,7 @@ struct Reader {
     pieces: Vec<Piece>,
     /// How many hidden elements we're in.
     hidden: usize,
-    /// How many `<pre>`s we're in, where spaces and line breaks count.
+    /// How many preformatted elements we're in.
     pre: usize,
 
     // What to put before the next text, if there is any.
@@ -70,7 +94,7 @@ impl Reader {
         }
         match element.name() {
             _ if is_hidden(element) => self.hidden += 1,
-            "pre" => self.pre += 1,
+            _ if is_preformatted(element) => self.pre += 1,
             "br" => self.newlines += 1,
             "td" | "th" => self.space = true,
             "img" => {
@@ -88,7 +112,7 @@ impl Reader {
         }
         match element.name() {
             _ if is_hidden(element) => self.hidden -= 1,
-            "pre" => self.pre -= 1,
+            _ if is_preformatted(element) => self.pre -= 1,
             _ => {}
         }
     }
@@ -153,6 +177,10 @@ mod tests {
             ("<pre>a  b\n  c</pre>d", "a  b\n  c\nd"),
             ("a&nbsp;&nbsp;b", "a\u{a0}\u{a0}b"),
             ("<b>bold</b> <madeup>text</madeup>", "bold text"),
+            ("<section>one</section><dl><dt>two</dt><dd>three</dd></dl>", "one\ntwo\nthree"),
+            ("<table><caption>one</caption><tr><td>two</td><td>three</td></tr></table>", "one\ntwo three"),
+            ("<xmp>a  <b></xmp>c", "a  <b>\nc"),
+            ("<textarea>one</textarea><datalist>two</datalist>", "one"),
             (r#"see <a href="https://example.com">this <b>page</b></a>."#, "see this page."),
         ] {
             assert_eq!(parse_message(html), [text(shown)], "{html}");
