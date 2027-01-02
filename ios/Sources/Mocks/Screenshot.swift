@@ -33,8 +33,10 @@ enum Screenshot: String, View {
                 users: Self.users,
                 channels: Self.channels,
                 messages: [],
+                hasUnreadMessages: false,
                 isMuted: false,
                 isDeafened: false,
+                onReadMessages: {},
                 onDisconnect: {},
                 onToggleMute: {},
                 onToggleDeafen: {})

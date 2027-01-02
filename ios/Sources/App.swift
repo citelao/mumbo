@@ -41,8 +41,10 @@ struct RootView: View {
                     users: connection.users,
                     channels: connection.channels,
                     messages: connection.messages,
+                    hasUnreadMessages: connection.hasUnreadMessages,
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
+                    onReadMessages: connection.markMessagesRead,
                     onDisconnect: model.disconnect,
                     onToggleMute: connection.toggleMute,
                     onToggleDeafen: connection.toggleDeafen)
@@ -395,10 +397,12 @@ struct ConversationView: View {
     var users: [User]
     var channels: [Channel]
     var messages: [Message]
+    var hasUnreadMessages: Bool
 
     var isMuted: Bool
     var isDeafened: Bool
 
+    var onReadMessages: () -> Void
     var onDisconnect: () -> Void
     var onToggleMute: () -> Void
     var onToggleDeafen: () -> Void
@@ -412,11 +416,18 @@ struct ConversationView: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink {
-                        ChatView(messages: messages)
+                        ChatView(messages: messages, onRead: onReadMessages)
                     } label: {
+                        // Not a Label, as toolbars only draw its icon, without the overlay.
                         Image(systemName: "bubble.left.and.bubble.right")
+                            .overlay(alignment: .topTrailing) {
+                                if hasUnreadMessages {
+                                    Circle().fill(.red).frame(width: 9, height: 9).offset(x: 3, y: -3)
+                                }
+                            }
                     }
                     .accessibilityLabel("Chat")
+                    .accessibilityValue(hasUnreadMessages ? "Unread messages" : "")
                 }
 
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -452,5 +463,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], hasUnreadMessages: true, isMuted: false, isDeafened: false, onReadMessages: {}, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }
