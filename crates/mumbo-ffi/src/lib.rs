@@ -1,5 +1,8 @@
+mod chat;
+
 use std::{collections::HashMap, io::Error, sync::{Arc, Mutex}, time::Duration};
 
+use chat::{ChatLog, Message};
 use mumbo_core::{mic::MicInput, mixer::Mixer};
 use mumbo_sdk::{client::{Connection, ConnectionOptions, MumbleClient, MumbleConnectionError}, state::{self, MumbleEvent}};
 use tokio::sync::{oneshot, watch};
@@ -7,7 +10,7 @@ use tokio::sync::{oneshot, watch};
 uniffi::setup_scaffolding!();
 
 // TODO: merge with actual types from SDK.
-#[derive(uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct User {
     pub session: u32,
     pub name: String,
@@ -196,11 +199,15 @@ pub trait SessionListener: Send + Sync {
     /// Someone else left the server. `changed` is called too.
     fn user_left(&self);
 
+    /// There are new chat messages; read them. `changed` isn't called for
+    /// these, as it's called too often to copy messages each time.
+    fn messages_received(&self);
+
     /// Session ended; reason may be provided.
     fn ended(&self, reason: Option<String>);
 }
 
-/// Tells `listener` about anything but a disconnection.
+/// Tells `listener` about anything but chat messages and a disconnection.
 fn report(event: &MumbleEvent, listener: &dyn SessionListener) {
     match event {
         MumbleEvent::UserJoined { .. } => listener.user_joined(),
@@ -216,6 +223,7 @@ pub struct Session {
     client: MumbleClient,
     mixer: Mutex<Mixer>,
     mic: Mutex<MicInput>,
+    chat: Arc<Mutex<ChatLog>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -245,10 +253,17 @@ impl Session {
         ));
         // tokio::spawn(async move { while audio.recv().await.is_some() {} });
 
+        let state = client.state();
+        let chat = Arc::new(Mutex::new(ChatLog::new(&state.lock().unwrap())));
+        let log = chat.clone();
         tokio::spawn(async move {
             let mut reason = None;
             while let Some(event) = events.recv().await {
                 match event {
+                    MumbleEvent::ChatMessage => {
+                        log.lock().unwrap().update(&state.lock().unwrap());
+                        listener.messages_received();
+                    }
                     MumbleEvent::Disconnected { reason: why } => reason = why,
                     event => report(&event, listener.as_ref()),
                 }
@@ -260,6 +275,7 @@ impl Session {
             client,
             mixer,
             mic: Mutex::new(MicInput::new()?),
+            chat,
         })
     }
 
@@ -296,6 +312,12 @@ impl Session {
         let state = self.client.state();
         let channels = state.lock().unwrap().channels();
         channels.into_iter().map(Channel::from).collect()
+    }
+
+    /// Every chat message after the first `count`, oldest first. Messages are
+    /// only ever added, so pass how many you have to get the new ones.
+    pub fn messages_after(&self, count: u32) -> Vec<Message> {
+        self.chat.lock().unwrap().messages_after(count as usize)
     }
 
     /// Whether we asked to be muted, directly or by deafening. The server may
@@ -335,6 +357,7 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::Sender;
     use mumbo_core::mic::{MIC_FRAME_SAMPLES, MIC_SAMPLE_RATE};
     use mumbo_sdk::{ServerToClientMessage, raw};
 
@@ -389,6 +412,7 @@ mod tests {
         fn changed(&self) {}
         fn user_joined(&self) {}
         fn user_left(&self) {}
+        fn messages_received(&self) {}
         fn ended(&self, _reason: Option<String>) {}
     }
 
@@ -403,6 +427,9 @@ mod tests {
         }
         fn user_left(&self) {
             self.0.lock().unwrap().push("left");
+        }
+        fn messages_received(&self) {
+            self.0.lock().unwrap().push("messages");
         }
         fn ended(&self, _reason: Option<String>) {}
     }
@@ -503,6 +530,49 @@ mod tests {
         talker.set_self_mute(false).unwrap();
         let loudest = loudest_heard(&talker, &listener).await;
         assert!(loudest > 2000, "peaked at {loudest}");
+    }
+
+    /// Two people on the same server, by role.
+    async fn connect_to_chat(role: &str) -> (Session, String) {
+        let name = format!("mumbo-ffi-chat-{role}-{}", std::process::id());
+        let port = std::env::var("MUMBLE_PORT").map_or(64738, |port| port.parse().unwrap());
+        let session = Session::connect(
+            "127.0.0.1".to_string(),
+            Some(port),
+            Some("test".to_string()),
+            name.clone(),
+            Arc::new(IgnoreEvents),
+        )
+        .await
+        .expect("connecting");
+        (session, name)
+    }
+
+    /// Waits for a message from `sender`, after the first `count`.
+    async fn next_message(session: &Session, count: usize, sender: &str) -> Message {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let from_sender = |m: &Message| matches!(&m.sender, Sender::User { user } if user.name == sender);
+                if let Some(message) = session.messages_after(count as u32).into_iter().find(from_sender) {
+                    return message;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a message should arrive")
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the dev Mumble server (dev/mumble-server) on localhost:64738, or MUMBLE_PORT"]
+    async fn we_get_messages_from_others() {
+        let _turn = DEV_SERVER.lock().await;
+        let (us, _) = connect_to_chat("us").await;
+        let (them, their_name) = connect_to_chat("them").await;
+
+        them.client.send_channel_message("hello".to_string(), None).unwrap();
+        let message = next_message(&us, 0, &their_name).await;
+        assert_eq!(message.text, "hello");
     }
 
     /// How late one client hears each of 5 phrases from another, in ms, or

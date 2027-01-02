@@ -40,6 +40,7 @@ struct RootView: View {
                     serverName: connection.serverName,
                     users: connection.users,
                     channels: connection.channels,
+                    messages: connection.messages,
                     isMuted: connection.isSelfMuted,
                     isDeafened: connection.isSelfDeafened,
                     onDisconnect: model.disconnect,
@@ -393,6 +394,7 @@ struct ConversationView: View {
     var serverName: String
     var users: [User]
     var channels: [Channel]
+    var messages: [Message]
 
     var isMuted: Bool
     var isDeafened: Bool
@@ -408,6 +410,15 @@ struct ConversationView: View {
             }
             .navigationTitle("\(serverName)")
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink {
+                        ChatView(messages: messages)
+                    } label: {
+                        Image(systemName: "bubble.left.and.bubble.right")
+                    }
+                    .accessibilityLabel("Chat")
+                }
+
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button(isMuted ? "Unmute" : "Mute", systemImage: isMuted ? "mic.slash.fill" : "mic.fill") {
                         onToggleMute()
@@ -441,5 +452,5 @@ struct ConversationView: View {
 }
 
 #Preview("Conversation") {
-    ConversationView(serverName: "WarmItUp", users: User.mocks, channels: Channel.mocks, isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
+    ConversationView(serverName: "Friday Game Night", users: User.mocks, channels: Channel.mocks, messages: [], isMuted: false, isDeafened: false, onDisconnect: {}, onToggleMute: {}, onToggleDeafen: {})
 }

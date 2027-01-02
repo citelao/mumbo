@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+@testable import Mumbo
+
+@MainActor
+struct ChatTests {
+    let server = FakeServer()
+    let phone = FakePhone()
+    let model: ServerModel
+
+    init() {
+        model = ServerModel(
+            recentServers: .empty(), openSession: server.open, makePlayer: server.makePlayer,
+            systemCall: phone.systemCall, askForMicrophone: server.askForMicrophone)
+    }
+
+    /// Adds a message to the server and tells the app, as Rust does.
+    private func receive(_ message: Message) async {
+        server.session.fakeMessages.append(message)
+        server.listeners[0].messagesReceived()
+        await deliverEvents()
+    }
+
+    @Test func showsMessagesAsTheyArrive() async {
+        server.session.fakeMessages = [message("Welcome!", from: .server)]
+        await model.join(login)
+        #expect(model.connection?.messages == server.session.fakeMessages)
+
+        await receive(message("one"))
+        await receive(message("two"))
+        #expect(model.connection?.messages.count == 3)
+        #expect(model.connection?.messages == server.session.fakeMessages)
+    }
+
+    /// People start and stop talking all the time, so this would copy every message's images each time.
+    @Test func otherChangesDoNotReadMessages() async {
+        await model.join(login)
+        let reads = server.session.messageReads
+        server.listeners[0].changed()
+        await deliverEvents()
+        #expect(server.session.messageReads == reads)
+    }
+
+    @Test func messagesWhileConnectingAreShownOnce() async {
+        server.session.fakeMessages = [message("Welcome!", from: .server)]
+        server.duringConnect = { listener in
+            listener.messagesReceived()
+            await deliverEvents()
+        }
+        await model.join(login)
+        #expect(model.connection?.messages.count == 1)
+    }
+}
+
+struct SenderTests {
+    @Test func namesTheSender() {
+        #expect(frend.displayName == "Frend")
+        #expect(Sender.unknown.displayName == "Unknown")
+        #expect(Sender.server.displayName == "Server")
+    }
+
+    /// Or their messages would stop sharing a header whenever they talk, mute or move.
+    @Test func peopleAreTheSameAfterTheyChange() {
+        let moved = Sender.user(user: User(session: 2, name: "Frend", channelId: 1, isSpeaking: true))
+        #expect(frend != moved)
+        #expect(frend.isSame(as: moved))
+        #expect(!frend.isSame(as: .user(user: user(3))))
+        #expect(!frend.isSame(as: .server))
+        #expect(Sender.server.isSame(as: .server))
+    }
+}
+
+let frend = Sender.user(user: user(2))
+
+func message(_ text: String, from sender: Sender = frend) -> Message {
+    Message(time: .now, sender: sender, text: text)
+}

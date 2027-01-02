@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import Mumbo
 
@@ -441,6 +442,7 @@ final class FakePlayer: Player {
 final class FakeSession: SessionProtocol, @unchecked Sendable {
     let voices = FakeVoices()
     var fakeUsers = [user(1)]
+    var fakeMessages: [Message] = []
     private(set) var isDisconnected = false
     /// Only by muting; being deafened mutes too.
     var isMuted = true // until we know we can speak
@@ -464,6 +466,11 @@ final class FakeSession: SessionProtocol, @unchecked Sendable {
 
     func users() -> [User] { fakeUsers }
     func channels() -> [Channel] { [Channel(channelId: 0, parent: nil, name: "Root", description: "")] }
+    private(set) var messageReads = 0
+    func messagesAfter(count: UInt32) -> [Message] {
+        messageReads += 1
+        return Array(fakeMessages.dropFirst(Int(count)))
+    }
     func disconnect() { isDisconnected = true }
     func nextAudio() throws -> [Int16]? { try voices.nextAudio() }
     func sendAudio(samples: [Float]) throws {}
