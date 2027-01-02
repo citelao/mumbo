@@ -155,6 +155,12 @@ fn set_audio_input_device(
         .map_err(|e| e.to_string())
 }
 
+/// Sets which input channel to record, counting from 0. `None` mixes them all.
+#[tauri::command]
+fn set_audio_input_channel(state: tauri::State<'_, AppState>, channel: Option<u16>) {
+    state.audio_module.select_input_channel(channel);
+}
+
 #[tauri::command]
 fn set_audio_output_device(
     state: tauri::State<'_, AppState>,
@@ -537,6 +543,8 @@ const AUDIO_OUTPUT_DEVICES_EVENT: &str = "audio-output-devices-changed";
 /// The device the user prefers (an `AudioDevice`), or null to follow the system default.
 const AUDIO_INPUT_SELECTED_EVENT: &str = "audio-input-device-selected";
 const AUDIO_OUTPUT_SELECTED_EVENT: &str = "audio-output-device-selected";
+/// Which input channel to record (counting from 0), or null to mix them all.
+const AUDIO_INPUT_CHANNEL_EVENT: &str = "audio-input-channel-selected";
 /// Whether mic noise suppression is on (a bool).
 const AUDIO_NOISE_SUPPRESSION_EVENT: &str = "audio-noise-suppression-changed";
 /// Sent by the UI once its device listeners are registered. Events emitted
@@ -555,23 +563,27 @@ fn save_audio_preferences(
 ) {
     let input = audio.preferred_input_device();
     let output = audio.preferred_output_device();
+    let input_channel = audio.preferred_input_channel();
     let noise_suppression = audio.noise_suppression();
     let changes = [
         input.clone().map_changes(),
         output.clone().map_changes(),
+        input_channel.clone().map_changes(),
         noise_suppression.clone().map_changes(),
     ];
     for changes in changes {
-        let (store, input, output, noise_suppression) = (
+        let (store, input, output, input_channel, noise_suppression) = (
             store.clone(),
             input.clone(),
             output.clone(),
+            input_channel.clone(),
             noise_suppression.clone(),
         );
         tauri::async_runtime::spawn(forward_changes(changes, move || {
             let saved = audio::SavedPreferences::of(
                 input.borrow().as_ref(),
                 output.borrow().as_ref(),
+                *input_channel.borrow(),
                 *noise_suppression.borrow(),
             );
             store.set(AUDIO_SETTINGS_KEY, serde_json::json!(saved));
@@ -624,6 +636,11 @@ fn publish_audio_devices(app: &tauri::AppHandle, audio: &audio::AudioModule) {
             app,
             AUDIO_OUTPUT_SELECTED_EVENT,
             audio.preferred_output_device(),
+        ),
+        publish(
+            app,
+            AUDIO_INPUT_CHANNEL_EVENT,
+            audio.preferred_input_channel(),
         ),
         publish(
             app,
@@ -883,6 +900,7 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             set_audio_input_device,
+            set_audio_input_channel,
             set_audio_output_device,
             set_noise_suppression,
             get_server_stats,

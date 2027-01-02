@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, JSX } from "react";
 import { getServerStats } from "../invoke";
 import type { ServerStats } from "../invoke";
-import { setAudioInputDevice, setAudioOutputDevice, setNoiseSuppression, subscribeAudioDevices } from "../invoke/audio";
+import { setAudioInputChannel, setAudioInputDevice, setAudioOutputDevice, setNoiseSuppression, subscribeAudioDevices } from "../invoke/audio";
 import type { AudioDevice } from "../invoke/audio";
 import styles from "./LoginPage.module.scss";
 import { Server } from "../settings";
@@ -97,6 +97,11 @@ export default function LoginPage(props: LoginPageProps) {
     const [selectedAudioOutputId, setSelectedAudioOutputId] = useState<string | null>(null);
     const [audioInputDevices, setAudioInputDevices] = useState<AudioDevice[]>([]);
     const [audioOutputDevices, setAudioOutputDevices] = useState<AudioDevice[]>([]);
+    // Which input channel to record, counting from 0; null mixes them all.
+    const [selectedInputChannel, setSelectedInputChannel] = useState<number | null>(null);
+    const inputChannelCount = audioInputDevices
+        .find((d) => selectedAudioInputId === null ? d.is_default : d.id === selectedAudioInputId)
+        ?.channels ?? 1;
     // On unless the backend says otherwise, like the backend's own default.
     const [noiseSuppression, setNoiseSuppressionEnabled] = useState(true);
     useEffect(() => {
@@ -105,6 +110,7 @@ export default function LoginPage(props: LoginPageProps) {
             onOutputs: setAudioOutputDevices,
             onInputSelected: setSelectedAudioInputId,
             onOutputSelected: setSelectedAudioOutputId,
+            onInputChannel: setSelectedInputChannel,
             onNoiseSuppression: setNoiseSuppressionEnabled,
         });
         subscription.catch((err) => console.error("Failed to subscribe to audio devices:", err));
@@ -228,6 +234,21 @@ export default function LoginPage(props: LoginPageProps) {
                             );
                         })}
                     </select>
+
+                    {inputChannelCount > 1 && <>
+                        <label htmlFor="audio-input-channel">Input channel</label>
+                        <select id="audio-input-channel" value={selectedInputChannel ?? ""} onChange={(e) => {
+                            const channel = e.target.value === "" ? null : Number(e.target.value);
+                            setSelectedInputChannel(channel);
+                            setAudioInputChannel(channel)
+                                .catch((err) => console.error("Failed to set audio input channel:", err));
+                        }}>
+                            <option value="">All channels (mixed)</option>
+                            {Array.from({ length: inputChannelCount }, (_, channel) => (
+                                <option key={channel} value={channel}>Channel {channel + 1}</option>
+                            ))}
+                        </select>
+                    </>}
 
                     <label htmlFor="audio-output">Audio output</label>
                     <select id="audio-output" value={selectedAudioOutputId ?? ""} onChange={(e) => {
