@@ -37,9 +37,9 @@ pub fn parse_message(html: &str) -> Vec<Piece> {
     reader.pieces
 }
 
-/// Whether an element has one of these names. `local_name!` only knows real HTML
+/// Whether an element has one of these HTML tags. `local_name!` only knows real HTML
 /// names, so a typo won't compile.
-macro_rules! is_any {
+macro_rules! has_tag {
     ($element:expr, $($name:tt)|+) => {
         matches!($element.name.local, $(local_name!($name))|+)
     };
@@ -51,7 +51,7 @@ macro_rules! is_any {
 
 /// `display: none`.
 fn is_hidden(element: &Element) -> bool {
-    is_any!(
+    has_tag!(
         element,
         "area" | "base" | "basefont" | "datalist" | "head" | "link" | "meta" | "noembed" | "noframes" | "param" | "rp"
             | "script" | "style" | "template" | "title"
@@ -62,7 +62,7 @@ fn is_hidden(element: &Element) -> bool {
 
 /// `display: block`, or another value that starts a new line.
 fn is_block(element: &Element) -> bool {
-    is_preformatted(element) || is_any!(
+    is_preformatted(element) || has_tag!(
         element,
         // The page and flow content
         "html" | "body" | "address" | "blockquote" | "center" | "dialog" | "div" | "figure" | "figcaption" | "footer"
@@ -80,7 +80,7 @@ fn is_block(element: &Element) -> bool {
 
 /// `white-space: pre`, where spaces and line breaks count.
 fn is_preformatted(element: &Element) -> bool {
-    is_any!(element, "listing" | "plaintext" | "pre" | "xmp")
+    has_tag!(element, "listing" | "plaintext" | "pre" | "xmp")
 }
 
 #[derive(Default)]
