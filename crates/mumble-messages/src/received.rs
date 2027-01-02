@@ -4,18 +4,38 @@
 //! Anyone on the server can send us any HTML. We only read it: nothing here runs
 //! scripts, applies styles or loads anything.
 
+use std::io::Cursor;
+
+use data_url::DataUrl;
 use ego_tree::iter::Edge;
 use html5ever::local_name;
+use image::{ImageFormat, ImageReader};
 use scraper::{Html, Node, node::Element};
 use url::Url;
+
+/// We don't show bigger images. Servers allow 128 KiB by default, but can allow
+/// any size.
+const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+/// A small file can decode to a huge picture, which would use up our memory.
+const MAX_IMAGE_PIXELS: u64 = 25_000_000;
 
 /// Part of a message. Blocks go below each other.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     /// One or more lines of text.
     Text { spans: Vec<Span> },
-    /// An image, which we can't show yet.
-    Image,
+    /// `None` if we won't show it: it's from the internet, too big, or not a type
+    /// we know.
+    Image { file: Option<ImageFile> },
+}
+
+/// A PNG, JPEG, GIF or WebP file. Only its header has been checked, so decoding
+/// the rest can still fail.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImageFile {
+    pub data: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Some text that's all the same link, or not a link.
@@ -121,7 +141,7 @@ impl Reader {
             local_name!("br") => self.newlines += 1,
             local_name!("td") | local_name!("th") => self.space = true,
             local_name!("img") => {
-                self.blocks.push(Block::Image);
+                self.blocks.push(Block::Image { file: element.attr("src").and_then(read_image) });
                 self.newlines = 0; // images get a line of their own anyway
                 self.space = false;
             }
@@ -202,9 +222,37 @@ fn allowed_link(href: &str) -> Option<String> {
     matches!(url.scheme(), "http" | "https" | "mailto").then(|| url.into())
 }
 
+/// `None` if we shouldn't show it. Only reads images inside the message itself,
+/// so senders can't make us load anything, which would tell them our address.
+fn read_image(src: &str) -> Option<ImageFile> {
+    // base64 is 4/3 the size. Its symbols can each be written as 3 characters (`%2B`).
+    if src.len() > MAX_IMAGE_BYTES * 4 {
+        return None;
+    }
+    let (data, _fragment) = DataUrl::process(src).ok()?.decode_to_vec().ok()?;
+    if data.len() > MAX_IMAGE_BYTES {
+        return None;
+    }
+
+    // Goes by the data itself, not the type the message claims.
+    let reader = ImageReader::new(Cursor::new(&data)).with_guessed_format().ok()?;
+    let (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP) = reader.format()? else {
+        return None;
+    };
+    let (width, height) = reader.into_dimensions().ok()?;
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return None;
+    }
+    Some(ImageFile { data, width, height })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use image::DynamicImage;
+
+    const HIDDEN: Block = Block::Image { file: None };
 
     fn text(text: &str) -> Block {
         Block::Text { spans: vec![plain(text)] }
@@ -216,6 +264,16 @@ mod tests {
 
     fn link(text: &str, url: &str) -> Span {
         Span { text: text.to_string(), link: Some(url.to_string()) }
+    }
+
+    fn encoded(format: ImageFormat) -> Vec<u8> {
+        let mut data = Vec::new();
+        DynamicImage::new_rgb8(4, 3).write_to(&mut Cursor::new(&mut data), format).unwrap();
+        data
+    }
+
+    fn img(mime: &str, data: &[u8]) -> String {
+        format!(r#"<img src="data:{mime};base64,{}" />"#, STANDARD.encode(data))
     }
 
     #[test]
@@ -287,11 +345,73 @@ mod tests {
     }
 
     #[test]
-    fn says_where_images_were() {
-        for html in [r#"a<img src="data:image/png;base64,AAAA" />b"#, r#"a <img src="https://example.com/a.png"> b"#] {
-            assert_eq!(parse_message(html), [text("a"), Block::Image, text("b")], "{html}");
+    fn reads_images_inside_the_message() {
+        for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::Gif, ImageFormat::WebP] {
+            let data = encoded(format);
+            let html = format!("a {} b", img(format.to_mime_type(), &data));
+            assert_eq!(
+                parse_message(&html),
+                [text("a"), Block::Image { file: Some(ImageFile { data, width: 4, height: 3 }) }, text("b")],
+                "{format:?}"
+            );
         }
-        assert_eq!(parse_message("<img>"), [Block::Image]);
+    }
+
+    /// The official client escapes base64's `+`, `/` and `=`.
+    #[test]
+    fn reads_images_from_the_official_client() {
+        let data = encoded(ImageFormat::Png);
+        let base64 = STANDARD.encode(&data).replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+        assert!(base64.contains('%'));
+        assert_eq!(
+            parse_message(&format!(r#"<img src="data:image/PNG;base64,{base64}"/>"#)),
+            [Block::Image { file: Some(ImageFile { data, width: 4, height: 3 }) }]
+        );
+    }
+
+    #[test]
+    fn hides_images_from_anywhere_else() {
+        for src in [
+            "https://example.com/a.png", "http://example.com/a.png", "//example.com/a.png", "a.png",
+            "file:///a.png", "", "data:", "data:image/png;base64,!!!", "data:image/png;base64,",
+        ] {
+            assert_eq!(parse_message(&format!(r#"<img src="{src}">"#)), [HIDDEN], "{src}");
+        }
+        assert_eq!(parse_message("<img>"), [HIDDEN]);
+    }
+
+    #[test]
+    fn hides_other_types_whatever_they_claim_to_be() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.com/a.png"/></svg>"#;
+        assert_eq!(parse_message(&img("image/svg+xml", svg)), [HIDDEN]);
+        assert_eq!(parse_message(&img("image/png", svg)), [HIDDEN]);
+        assert_eq!(parse_message(&img("image/png", &encoded(ImageFormat::Bmp))), [HIDDEN]);
+    }
+
+    #[test]
+    fn hides_images_too_big_to_show() {
+        // A PNG's width and height are the 4 bytes at 16 and 20, then a checksum
+        // of the header at 29.
+        let mut bomb = encoded(ImageFormat::Png);
+        bomb[16..20].copy_from_slice(&50_000u32.to_be_bytes());
+        bomb[20..24].copy_from_slice(&50_000u32.to_be_bytes());
+        let checksum = crc32(&bomb[12..29]);
+        bomb[29..33].copy_from_slice(&checksum.to_be_bytes());
+        let dimensions = ImageReader::with_format(Cursor::new(&bomb), ImageFormat::Png).into_dimensions();
+        assert_eq!(dimensions.unwrap(), (50_000, 50_000), "should only be hidden for its size");
+        assert_eq!(parse_message(&img("image/png", &bomb)), [HIDDEN]);
+
+        let mut long = encoded(ImageFormat::Png);
+        long.resize(MAX_IMAGE_BYTES + 1, 0);
+        assert_eq!(parse_message(&img("image/png", &long)), [HIDDEN]);
+        long.truncate(MAX_IMAGE_BYTES);
+        assert!(matches!(parse_message(&img("image/png", &long))[..], [Block::Image { file: Some(_) }]));
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        !data.iter().fold(!0, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg()))
+        })
     }
 
     #[test]
@@ -309,7 +429,10 @@ mod tests {
             assert_eq!(parse_message(html), [text(shown)], "{html}");
         }
 
-        let html = r#"<p>é👋&amp;<a href="https://example.com">x</a><pre> <!-- c --><script>s</script><img src="a" /></p>"#;
+        let html = format!(
+            r#"<p>é👋&amp;<a href="https://example.com">x</a><pre> <!-- c --><script>s</script>{}</p>"#,
+            img("image/png", &encoded(ImageFormat::Png))
+        );
         for (cut, c) in html.char_indices() {
             parse_message(&html[..cut]);
             parse_message(&html[cut..]);

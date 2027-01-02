@@ -72,6 +72,10 @@ extension Audience {
     }
 }
 
+extension ImageFile {
+    var size: CGSize { CGSize(width: Int(width), height: Int(height)) }
+}
+
 extension AttributedString {
     init(_ spans: [TextSpan]) {
         self.init()
