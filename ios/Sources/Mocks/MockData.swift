@@ -50,7 +50,7 @@ extension Message {
             Message(time: ago(5), sender: .user(user: User.mocks[4]), audience: .direct(recipients: [User.mocks[0]]), pieces: [
                 .text(text: "psst, come to Team A")
             ]),
-            Message(time: ago(4), sender: me, audience: .direct(recipients: [User.mocks[4], nil]), pieces: [
+            Message(time: ago(4), sender: me, audience: .direct(recipients: [User.mocks[4], User.mocks[5]]), pieces: [
                 .text(text: "in a minute")
             ]),
             Message(time: ago(1), sender: frend, audience: .channel, pieces: [

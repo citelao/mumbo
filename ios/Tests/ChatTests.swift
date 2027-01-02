@@ -78,7 +78,7 @@ struct AudienceTests {
     @Test func saysWhoCanSeePrivateMessages() {
         #expect(PrivacyLabel(recipients: [me]).text == "Only you")
         #expect(PrivacyLabel(recipients: [other]).text == "To Frend")
-        #expect(PrivacyLabel(recipients: [me, nil]).text == "To you and Unknown")
+        #expect(PrivacyLabel(recipients: [me, other]).text == "To you and Frend")
     }
 
     @Test func peopleAreTheSameAfterTheyChange() {

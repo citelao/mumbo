@@ -30,9 +30,8 @@ pub enum Sender {
 pub enum Audience {
     /// Everyone in a channel, usually the one we're in.
     Channel,
-    /// Only these people, so it's private. `None` for anyone who left before we
-    /// could read the message.
-    Direct { recipients: Vec<Option<User>> },
+    /// Only these people, so it's private.
+    Direct { recipients: Vec<User> },
 }
 
 /// Part of a message. Each goes on its own line.
@@ -81,7 +80,9 @@ impl ChatLog {
                     let audience = if session.is_empty() {
                         Audience::Channel
                     } else {
-                        Audience::Direct { recipients: session.iter().map(user).collect() }
+                        // The server lists everyone it was sent to, even people who'd already left
+                        // and never got it. We don't know them, so this leaves them out.
+                        Audience::Direct { recipients: session.iter().filter_map(user).collect() }
                     };
                     (timestamp, sender, audience, content)
                 }
@@ -192,13 +193,13 @@ mod tests {
         let mut state = joined("");
         let mut log = ChatLog::new(&state);
         says(&mut state, Some(2), "to everyone");
-        says_to(&mut state, Some(2), vec![1, 9], "to me and a stranger");
+        says_to(&mut state, Some(2), vec![1, 9], "to me and someone who left");
         log.update(&state);
 
         let messages = log.messages_after(0);
         assert_eq!(messages[0].audience, Audience::Channel);
         let Audience::Direct { recipients } = &messages[1].audience else { panic!("should be private") };
-        assert!(matches!(&recipients[..], [Some(to), None] if to.is_me), "{recipients:?}");
+        assert!(matches!(&recipients[..], [to] if to.is_me), "{recipients:?}");
     }
 
     #[test]

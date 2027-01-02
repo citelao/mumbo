@@ -580,7 +580,7 @@ mod tests {
         them.client.send_user_message("psst".to_string(), vec![our_session]).unwrap();
         let message = next_message(&us, count, &their_name).await;
         let chat::Audience::Direct { recipients } = message.audience else { panic!("should be private") };
-        assert!(matches!(&recipients[..], [Some(to)] if to.is_me), "{recipients:?}");
+        assert!(matches!(&recipients[..], [to] if to.is_me), "{recipients:?}");
     }
 
     /// How late one client hears each of 5 phrases from another, in ms, or

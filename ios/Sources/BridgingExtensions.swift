@@ -64,7 +64,7 @@ extension Audience {
     func isSame(as other: Audience) -> Bool {
         switch (self, other) {
         case (.direct(let recipients), .direct(let others)):
-            recipients.map { $0?.session } == others.map { $0?.session }
+            recipients.map(\.session) == others.map(\.session)
         default: self == other
         }
     }

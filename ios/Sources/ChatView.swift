@@ -76,8 +76,7 @@ struct MessageRow: View {
 
 /// Who can see a private message.
 struct PrivacyLabel: View {
-    /// `nil` for people we don't know.
-    var recipients: [User?]
+    var recipients: [User]
 
     var body: some View {
         Label(text, systemImage: "lock.fill")
@@ -86,11 +85,8 @@ struct PrivacyLabel: View {
     }
 
     var text: String {
-        if recipients.allSatisfy({ $0?.isMe == true }) { return "Only you" }
-        let names = recipients.map { user in
-            guard let user else { return "Unknown" }
-            return user.isMe ? "you" : user.name
-        }
+        if recipients.allSatisfy(\.isMe) { return "Only you" }
+        let names = recipients.map { $0.isMe ? "you" : $0.name }
         return "To " + names.formatted(.list(type: .and))
     }
 }
