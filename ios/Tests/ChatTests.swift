@@ -101,9 +101,11 @@ struct XHTMLTests {
          "<a href=\"https://a.example\">https://a.example</a>.<br />"
             + "(<a href=\"https://b.example/b\">https://b.example/b</a>)"),
         ("https://a.example\"onclick=\"x", "<a href=\"https://a.example\">https://a.example</a>&quot;onclick=&quot;x"),
-        ("me@a.example steam://run/1 xhttps://a.example", "me@a.example steam://run/1 xhttps://a.example")
+        ("me@a.example", "<a href=\"mailto:me@a.example\">me@a.example</a>"),
+        // Whoever gets it decides whether to open it.
+        ("steam://run/1", "<a href=\"steam://run/1\">steam://run/1</a>")
     ])
-    func linksWebsites(typed: String, sent: String) {
+    func linksAddresses(typed: String, sent: String) {
         #expect(xhtml(fromPlainText: typed) == sent)
     }
 
