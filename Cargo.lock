@@ -1385,6 +1385,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "e2e-latency"
+version = "0.1.0"
+dependencies = [
+ "mumbo-audio",
+ "mumbo-sdk",
+ "ringbuf 0.5.3",
+ "tokio",
+]
+
+[[package]]
 name = "easyfft"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3009,17 +3019,15 @@ dependencies = [
  "futures-util",
  "log",
  "mumble-messages",
+ "mumbo-audio",
  "mumbo-core",
  "mumbo-sdk",
- "nnnoiseless",
  "opus",
  "ringbuf 0.5.3",
- "rubato",
  "rustls",
  "serde",
  "serde_json",
  "sonora",
- "symphonia",
  "tauri",
  "tauri-build",
  "tauri-plugin-log",
@@ -3030,6 +3038,20 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "windows",
+]
+
+[[package]]
+name = "mumbo-audio"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "mumbo-core",
+ "nnnoiseless",
+ "ringbuf 0.5.3",
+ "rubato",
+ "sonora",
+ "symphonia",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

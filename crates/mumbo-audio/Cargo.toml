@@ -1,0 +1,19 @@
+[package]
+name = "mumbo-audio"
+version = "0.1.0"
+edition = "2024"
+
+# The device-free half of the audio stack: everything between the sound card
+# and the network that the desktop needs on top of mumbo-core (resampling, echo
+# cancellation, denoising, cues). The app wires it to cpal; the e2e harness wires
+# it to files and clocks.
+
+[dependencies]
+mumbo-core = { path = "../mumbo-core" }
+log = "0.4.34"
+ringbuf = "0.5.3"
+rubato = "5.0.1"
+sonora = "0.2.0"
+thiserror = "2.0.21"
+nnnoiseless = { version = "0.5.2", default-features = false }
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "id3v2"] }

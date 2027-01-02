@@ -1,13 +1,6 @@
-//! Signal helpers shared by tests in more than one module.
+//! Signal helpers for tests.
 
 const SAMPLE_RATE: u32 = 48_000;
-
-/// `samples` samples of a half-amplitude sine at `frequency`.
-pub fn sine(frequency: f32, sample_rate: u32, samples: usize) -> Vec<f32> {
-    (0..samples)
-        .map(|i| (i as f32 / sample_rate as f32 * frequency * std::f32::consts::TAU).sin() * 0.5)
-        .collect()
-}
 
 /// Amplitude of the `frequency` component of 48 kHz `samples` (a single DFT bin).
 pub fn tone_strength(samples: &[f32], frequency: f32) -> f32 {

@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::io::Error;
 use std::sync::Arc;
 
-use mumbo_core::mixer::{MIX_FRAME_SAMPLES, Mixer};
-use mumbo_sdk::state::MumbleEvent;
+use mumbo_core::mixer::Mixer;
 use mumbo_sdk as proto;
 use mumbo_sdk::client::{Connection, ConnectionOptions, SelfDeafStatus, SelfMuteStatus};
+use mumbo_sdk::state::MumbleEvent;
 use serde::Deserialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Listener, Manager};
@@ -31,7 +31,7 @@ struct MumbleConnection {
     ///
     /// TODO: store these one time in the Mixer?
     /// TODO: key by an immutable user ID, for durable adjustments between connections.
-    volume_adjustments: watch::Sender<HashMap<u32, f32>>
+    volume_adjustments: watch::Sender<HashMap<u32, f32>>,
 }
 
 /// Global, the next connection ID to assign to a new `MumbleConnection`, to tell them apart.
@@ -71,7 +71,12 @@ async fn follow_until_disconnected(
     client: &proto::client::MumbleClient,
     mut on_event: impl FnMut(MumbleEvent),
 ) -> DisconnectReason {
-    let my_session = client.state().lock().unwrap().current_user().map(|user| user.session);
+    let my_session = client
+        .state()
+        .lock()
+        .unwrap()
+        .current_user()
+        .map(|user| user.session);
     let mut sdk_reason = None;
     // `recv` only returns `None` once the driver has exited, so the
     // connection is over, however it ended.
@@ -128,7 +133,10 @@ fn removal_of(
 
 /// Why the connection ended: the server's notice that it removed us if one
 /// came, otherwise how the SDK says the connection ended.
-fn disconnect_reason(removal: Option<DisconnectReason>, sdk_reason: Option<String>) -> DisconnectReason {
+fn disconnect_reason(
+    removal: Option<DisconnectReason>,
+    sdk_reason: Option<String>,
+) -> DisconnectReason {
     match (removal, sdk_reason) {
         (Some(removal), _) => removal,
         (None, None) => DisconnectReason::ServerClosed,
@@ -237,10 +245,14 @@ fn get_users(state: tauri::State<'_, AppState>) -> Vec<UiUser> {
             let binding = conn.client.state();
             let state = binding.lock().unwrap();
             let volume_adjustments = conn.volume_adjustments.borrow();
-            state.users().iter().map(|user| UiUser {
-                user: user.clone(),
-                volume_adjustment_db: volume_adjustments.get(&user.session).copied(),
-            }).collect::<Vec<_>>()
+            state
+                .users()
+                .iter()
+                .map(|user| UiUser {
+                    user: user.clone(),
+                    volume_adjustment_db: volume_adjustments.get(&user.session).copied(),
+                })
+                .collect::<Vec<_>>()
         })
         .unwrap_or_default()
 }
@@ -272,7 +284,8 @@ fn send_channel_message(state: tauri::State<'_, AppState>, message: String) -> R
     let client = state.connection.lock().unwrap();
     let client = &client.as_ref().ok_or("No active connection")?.client;
     let limits = mumble_messages::MessageLimits::from_state(&client.state().lock().unwrap());
-    let message = mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
+    let message =
+        mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
     client
         .send_channel_message(message, None)
         .map_err(|e| e.to_string())
@@ -286,7 +299,10 @@ fn send_channel_message(state: tauri::State<'_, AppState>, message: String) -> R
 /// visibly freeze the UI if done on the main thread, where Tauri runs non-async
 /// commands.
 #[tauri::command]
-async fn send_channel_image(state: tauri::State<'_, AppState>, image: String) -> Result<(), String> {
+async fn send_channel_image(
+    state: tauri::State<'_, AppState>,
+    image: String,
+) -> Result<(), String> {
     let limits = {
         let client = state.connection.lock().unwrap();
         let client = &client.as_ref().ok_or("No active connection")?.client;
@@ -305,11 +321,16 @@ async fn send_channel_image(state: tauri::State<'_, AppState>, image: String) ->
 }
 
 #[tauri::command]
-fn send_user_message(state: tauri::State<'_, AppState>, message: String, session: Vec<u32>) -> Result<(), String> {
+fn send_user_message(
+    state: tauri::State<'_, AppState>,
+    message: String,
+    session: Vec<u32>,
+) -> Result<(), String> {
     let client = state.connection.lock().unwrap();
     let client = &client.as_ref().ok_or("No active connection")?.client;
     let limits = mumble_messages::MessageLimits::from_state(&client.state().lock().unwrap());
-    let message = mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
+    let message =
+        mumble_messages::prepare_text_message(&limits, &message).map_err(|e| e.to_string())?;
     client
         .send_user_message(message, session)
         .map_err(|e| e.to_string())
@@ -320,7 +341,11 @@ fn send_user_message(state: tauri::State<'_, AppState>, message: String, session
 ///
 /// If unmuting while deafened, this will undeafen as well.
 /// Ignores requests to set the mute status to its current value.
-fn request_self_mute<R: tauri::Runtime>(app: &AppHandle<R>, client: &proto::client::MumbleClient, muted: bool) -> Result<(), proto::client::MumbleConnectionError> {
+fn request_self_mute<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    client: &proto::client::MumbleClient,
+    muted: bool,
+) -> Result<(), proto::client::MumbleConnectionError> {
     if client.is_self_muted() == muted {
         return Ok(());
     }
@@ -344,7 +369,11 @@ fn request_self_mute<R: tauri::Runtime>(app: &AppHandle<R>, client: &proto::clie
 }
 
 #[tauri::command]
-fn set_self_mute(app: AppHandle, state: tauri::State<'_, AppState>, muted: bool) -> Result<(), String> {
+fn set_self_mute(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    muted: bool,
+) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
         request_self_mute(&app, &connection.client, muted).map_err(|e| e.to_string())?;
         Ok(())
@@ -377,9 +406,16 @@ fn get_self_state(state: tauri::State<'_, AppState>) -> Result<SelfState, String
 }
 
 #[tauri::command]
-fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bool) -> Result<(), String> {
+fn set_self_deaf(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    deafened: bool,
+) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_self_deaf(deafened).map_err(|e| e.to_string())?;
+        connection
+            .client
+            .set_self_deaf(deafened)
+            .map_err(|e| e.to_string())?;
         state.sounds.play(
             &state.audio_module,
             if deafened {
@@ -401,16 +437,28 @@ fn set_self_deaf(app: AppHandle, state: tauri::State<'_, AppState>, deafened: bo
 #[tauri::command]
 fn set_channel(state: tauri::State<'_, AppState>, channel_id: u32) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        connection.client.set_channel(channel_id).map_err(|e| e.to_string())
+        connection
+            .client
+            .set_channel(channel_id)
+            .map_err(|e| e.to_string())
     } else {
         Err("No active connection".into())
     }
 }
 
 #[tauri::command]
-fn set_volume_adjustment(app: AppHandle, state: tauri::State<'_, AppState>, session: u32, volume_db: f32) -> Result<(), String> {
+fn set_volume_adjustment(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    session: u32,
+    volume_db: f32,
+) -> Result<(), String> {
     if let Some(connection) = state.connection.lock().unwrap().as_ref() {
-        log::info!("Setting volume adjustment for session {} to {} dB", session, volume_db);
+        log::info!(
+            "Setting volume adjustment for session {} to {} dB",
+            session,
+            volume_db
+        );
         connection.volume_adjustments.send_modify(|adjustments| {
             adjustments.insert(session, volume_db);
         });
@@ -473,7 +521,12 @@ impl NotificationSounds {
         }
     }
 
-    fn play(&self, audio: &audio::AudioModule, sound: NotificationSound, behavior: audio::PlayBehavior) {
+    fn play(
+        &self,
+        audio: &audio::AudioModule,
+        sound: NotificationSound,
+        behavior: audio::PlayBehavior,
+    ) {
         audio.play_cue(self.get(sound), behavior);
     }
 }
@@ -823,17 +876,11 @@ async fn connect_internal(
     *state.connection.lock().unwrap() = Some(MumbleConnection {
         id: connection_id,
         client,
-        volume_adjustments: volumes_tx
+        volume_adjustments: volumes_tx,
     });
 
     log::info!("Connected to server");
     Ok(())
-}
-
-impl audio::SpeakerSource for Mixer {
-    fn next_frame(&mut self) -> Result<Option<[i16; MIX_FRAME_SAMPLES]>, Error> {
-        Mixer::next_frame(self)
-    }
 }
 
 /// Drops the volume adjustments of sessions no longer on the server. The
@@ -860,7 +907,10 @@ fn describe_connect_error(error: &proto::client::MumbleConnectionError) -> Strin
         // Murmur hangs up on an address it has autobanned, before even
         // finishing TLS; a server that's shutting down looks the same.
         MumbleConnectionError::IoError(e)
-            if matches!(e.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset) =>
+            if matches!(
+                e.kind(),
+                ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset
+            ) =>
         {
             format!(
                 "The server hung up before the connection was set up. It may be restarting, \
@@ -952,13 +1002,19 @@ mod tests {
     #[test]
     fn joins_leaves_and_messages_have_sounds() {
         let sound = |event| notification_sound(&event);
-        assert_eq!(sound(MumbleEvent::ChatMessage), Some(NotificationSound::Message));
+        assert_eq!(
+            sound(MumbleEvent::ChatMessage),
+            Some(NotificationSound::Message)
+        );
         assert_eq!(
             sound(MumbleEvent::UserJoined { user: user(false) }),
             Some(NotificationSound::UserJoined)
         );
         assert_eq!(
-            sound(MumbleEvent::UserLeft { user: user(false), removal: None }),
+            sound(MumbleEvent::UserLeft {
+                user: user(false),
+                removal: None
+            }),
             Some(NotificationSound::UserLeft)
         );
         assert_eq!(sound(MumbleEvent::UsersChanged), None);
@@ -971,11 +1027,15 @@ mod tests {
 
     #[test]
     fn being_kicked_ourselves_has_no_leave_sound() {
-        let event = MumbleEvent::UserLeft { user: user(true), removal: None };
+        let event = MumbleEvent::UserLeft {
+            user: user(true),
+            removal: None,
+        };
 
         assert_eq!(notification_sound(&event), None);
     }
     use crate::test_util::tone_strength;
+    use mumbo_core::mixer::MIX_FRAME_SAMPLES;
 
     /// Opus-encodes `packets` × 20 ms of a sine tone, as a sender would.
     fn tone_packets(frequency: f32, amplitude: f32, packets: usize) -> Vec<Vec<u8>> {
@@ -990,7 +1050,8 @@ mod tests {
             .map(|packet| {
                 let pcm: Vec<f32> = (0..PACKET_SAMPLES)
                     .map(|i| {
-                        let t = (packet * PACKET_SAMPLES + i) as f32 / audio::SPEAKER_SAMPLE_RATE as f32;
+                        let t = (packet * PACKET_SAMPLES + i) as f32
+                            / audio::SPEAKER_SAMPLE_RATE as f32;
                         (t * frequency * std::f32::consts::TAU).sin() * amplitude
                     })
                     .collect();
@@ -1368,7 +1429,12 @@ mod tests {
                 ..Default::default()
             })
         };
-        let Connection { client, debug, audio, events } = connect().await.expect("connecting the first time");
+        let Connection {
+            client,
+            debug,
+            audio,
+            events,
+        } = connect().await.expect("connecting the first time");
         let removals = debug.resubscribe();
         let followed = tokio::spawn(async move {
             let _audio = audio; // Keep receiving audio, as the app does.
@@ -1451,7 +1517,10 @@ mod tests {
             let description = describe_connect_error(&error);
             assert!(description.contains("hung up"), "unclear: {description}");
             // The original error stays, for anyone debugging.
-            assert!(description.contains(&error.to_string()), "lost the cause: {description}");
+            assert!(
+                description.contains(&error.to_string()),
+                "lost the cause: {description}"
+            );
         }
     }
 
@@ -1469,7 +1538,12 @@ mod tests {
         state
     }
 
-    fn user_remove(session: u32, actor: Option<u32>, reason: Option<&str>, ban: Option<bool>) -> proto::ServerToClientMessage {
+    fn user_remove(
+        session: u32,
+        actor: Option<u32>,
+        reason: Option<&str>,
+        ban: Option<bool>,
+    ) -> proto::ServerToClientMessage {
         proto::ServerToClientMessage::UserRemove(proto::raw::UserRemove {
             session,
             actor,
@@ -1506,7 +1580,11 @@ mod tests {
         let message = user_remove(7, None, Some(""), None);
         assert_eq!(
             removal_of(&message, 7, &state_with_admin()),
-            Some(DisconnectReason::Removed { reason: None, by: None, banned: false })
+            Some(DisconnectReason::Removed {
+                reason: None,
+                by: None,
+                banned: false
+            })
         );
     }
 
@@ -1518,7 +1596,11 @@ mod tests {
 
     #[test]
     fn a_removal_explains_a_disconnect_best() {
-        let removed = DisconnectReason::Removed { reason: None, by: None, banned: false };
+        let removed = DisconnectReason::Removed {
+            reason: None,
+            by: None,
+            banned: false,
+        };
         assert_eq!(
             disconnect_reason(Some(removed.clone()), Some("IO error".into())),
             removed
@@ -1527,10 +1609,15 @@ mod tests {
 
     #[test]
     fn without_a_removal_the_sdk_says_how_the_connection_ended() {
-        assert_eq!(disconnect_reason(None, None), DisconnectReason::ServerClosed);
+        assert_eq!(
+            disconnect_reason(None, None),
+            DisconnectReason::ServerClosed
+        );
         assert_eq!(
             disconnect_reason(None, Some("IO error: peer closed connection".into())),
-            DisconnectReason::ConnectionLost { detail: "IO error: peer closed connection".into() }
+            DisconnectReason::ConnectionLost {
+                detail: "IO error: peer closed connection".into()
+            }
         );
     }
 
@@ -1539,7 +1626,11 @@ mod tests {
     fn disconnect_reasons_serialize_as_tagged_objects() {
         let json = |reason| serde_json::to_value(Disconnected { reason }).unwrap();
         assert_eq!(
-            json(DisconnectReason::Removed { reason: Some("go away".into()), by: None, banned: true }),
+            json(DisconnectReason::Removed {
+                reason: Some("go away".into()),
+                by: None,
+                banned: true
+            }),
             serde_json::json!({ "reason": { "kind": "removed", "reason": "go away", "by": null, "banned": true } })
         );
         assert_eq!(
@@ -1547,7 +1638,9 @@ mod tests {
             serde_json::json!({ "reason": { "kind": "server_closed" } })
         );
         assert_eq!(
-            json(DisconnectReason::ConnectionLost { detail: "IO error".into() }),
+            json(DisconnectReason::ConnectionLost {
+                detail: "IO error".into()
+            }),
             serde_json::json!({ "reason": { "kind": "connection_lost", "detail": "IO error" } })
         );
     }
