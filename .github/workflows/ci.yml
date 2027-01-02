@@ -202,9 +202,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: brew install xcodegen
       - run: npm run ios:generate
-      - run: >
-          xcodebuild test -project ios/Mumbo.xcodeproj -scheme Mumbo
-          -destination 'platform=iOS Simulator,name=iPhone Air'
+      - run: ios/ci-test.sh "$RUNNER_TEMP/ios-test-failures"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }} # the tests can fail, then pass the second time
+        with:
+          name: ios-test-failures
+          path: ${{ runner.temp }}/ios-test-failures
+          if-no-files-found: ignore
 
       # The tests above are a Debug build for the Simulator. This is the build
       # TestFlight gets, minus signing, so it needs no secrets. Main runs it too, to
@@ -256,6 +260,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: staged
+          pattern: '!ios-test-failures' # everything else is an installer
           merge-multiple: true
 
       # Not checked out, so point gh at the repo explicitly.
