@@ -7,6 +7,10 @@ struct HelpView: View {
     static let mumbleLicense = try! String(
         contentsOf: Bundle.main.url(forResource: "mumble_license", withExtension: "txt")!, encoding: .utf8)
 
+    var model: ServerModel
+    /// `nil` hides the link to them.
+    var publicServers: PublicServerList?
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
@@ -19,7 +23,7 @@ struct HelpView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("**mumbo** is an open-source voice chat app that works with any **Mumble** server.")
-                    Text("Anyone can host their own Mumble **server**, and there are hundreds of public servers you are welcome to join!")
+                    Text("Anyone can host their own Mumble **server**, and there are 100s of public servers you are welcome to join!")
                 }
                 .font(.title3)
 
@@ -43,9 +47,12 @@ struct HelpView: View {
                 }
 
                 HelpSection(title: "How do I find a server?", icon: Image(systemName: "questionmark.circle")) {
-                    Text("There are hundreds of public servers. Many are affiliated with particular video games or hobbies.")
-                    Text("You can browse some here:")
-                    Link("mumist.eu", destination: URL(string: "https://mumist.eu")!)
+                    Text("There are 100s of public servers. Many are affiliated with particular video games or hobbies.")
+                    if let publicServers {
+                        NavigationLink("Browse public servers") {
+                            PublicServersView(model: model, list: publicServers)
+                        }
+                    }
                     Text("You can also host your own!")
                 }
 
@@ -112,6 +119,6 @@ private struct HelpSection<Content: View>: View {
 
 #Preview("Help") {
     NavigationStack {
-        HelpView()
+        HelpView(model: .mock(recentServers: []), publicServers: .mock)
     }
 }

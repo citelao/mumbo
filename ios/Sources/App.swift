@@ -195,7 +195,7 @@ struct MainMenu: View {
 
     private var helpLink: some View {
         NavigationLink {
-            HelpView()
+            HelpView(model: model, publicServers: publicServers)
         } label: {
             Label("What is mumbo?", systemImage: "questionmark.circle")
         }
