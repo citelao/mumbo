@@ -56,7 +56,7 @@ name = "image and text in a link"
 html = '<a href="https://example.com">one <img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAACAkQBADs=" /> two</a>'
 [message.difference]
 why = "Probable bug: the image stops being a link, unlike in browsers. It also gets a line of its own."
-ours = [[{ text = "one", link = "https://example.com" }], [{ image = "shown" }], [{ text = "two", link = "https://example.com" }]]
+ours = [[{ text = "one", link = "https://example.com/" }], [{ image = "shown" }], [{ text = "two", link = "https://example.com/" }]]
 
 [[message]]
 name = "image in a link that isn't allowed"
@@ -155,14 +155,11 @@ name = "link with spaces around its address"
 html = '<a href=" https://example.com ">one</a>'
 [message.difference]
 why = "Browsers ignore the spaces, and so do we."
-ours = [[{ text = "one", link = "https://example.com" }]]
+ours = [[{ text = "one", link = "https://example.com/" }]]
 
 [[message]]
 name = "link with an invalid address"
 html = '<a href="https://exa mple.com:port">one</a>'
-[message.difference]
-why = "We only check how the address starts; iOS then drops links it can't read."
-ours = [[{ text = "one", link = "https://exa mple.com:port" }]]
 
 [[message]]
 name = "link to a Mumble server"
@@ -215,21 +212,21 @@ name = "links with a space between"
 html = '<a href="https://example.com">one</a> <a href="https://example.com">two</a>'
 [message.difference]
 why = "Probable bug: links to the same place are joined, so the space between them is a link too."
-ours = [[{ text = "one two", link = "https://example.com" }]]
+ours = [[{ text = "one two", link = "https://example.com/" }]]
 
 [[message]]
 name = "link with spaces at its edges"
 html = 'one<a href="https://example.com"> two </a>three'
 [message.difference]
 why = "We don't underline the spaces at a link's edges; browsers do."
-ours = [[{ text = "one " }, { text = "two", link = "https://example.com" }, { text = " three" }]]
+ours = [[{ text = "one " }, { text = "two", link = "https://example.com/" }, { text = " three" }]]
 
 [[message]]
 name = "link with spaces inside and out"
 html = 'one <a href="https://example.com"> two </a> three'
 [message.difference]
 why = "We don't underline the spaces at a link's edges; browsers do, but only the one after it."
-ours = [[{ text = "one " }, { text = "two", link = "https://example.com" }, { text = " three" }]]
+ours = [[{ text = "one " }, { text = "two", link = "https://example.com/" }, { text = " three" }]]
 
 [[message]]
 name = "link of only a space"
@@ -251,7 +248,7 @@ name = "link in a link"
 html = '<a href="https://example.com">one <a href="https://example.org">two</a> three</a>'
 [message.difference]
 why = "HTML doesn't allow this, so the second link ends the first, like in browsers."
-ours = [[{ text = "one", link = "https://example.com" }, { text = " " }, { text = "two", link = "https://example.org" }, { text = " three" }]]
+ours = [[{ text = "one", link = "https://example.com/" }, { text = " " }, { text = "two", link = "https://example.org/" }, { text = " three" }]]
 
 [[message]]
 name = "link that isn't closed"

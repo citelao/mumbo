@@ -4,7 +4,8 @@
 //! Neither is always right. Where we mean to differ, messages.toml says how and why.
 
 use mumble_messages::received::{Block, parse_message};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use url::Url;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,7 +41,22 @@ struct Recording {
 struct Recorded {
     name: String,
     html: String,
+    #[serde(deserialize_with = "with_tidy_links")]
     lines: Vec<Line>,
+}
+
+/// Qt keeps links as they were sent, but we tidy them, e.g. to end in `/`. That
+/// isn't a difference worth listing.
+fn with_tidy_links<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Line>, D::Error> {
+    let mut lines = Vec::<Line>::deserialize(deserializer)?;
+    for piece in lines.iter_mut().flatten() {
+        if let Piece::Text { link: Some(link), .. } | Piece::Image { link: Some(link), .. } = piece
+            && let Ok(url) = Url::parse(link)
+        {
+            *link = url.into();
+        }
+    }
+    Ok(lines)
 }
 
 type Line = Vec<Piece>;
