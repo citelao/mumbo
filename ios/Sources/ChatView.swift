@@ -33,6 +33,7 @@ struct ChatView: View {
         let previous = messages[index - 1]
         let message = messages[index]
         return !previous.sender.isSame(as: message.sender)
+            || !previous.audience.isSame(as: message.audience)
             || message.time.timeIntervalSince(previous.time) > 5 * 60
     }
 }
@@ -48,6 +49,9 @@ struct MessageRow: View {
                     Text(message.sender.displayName)
                         .fontWeight(message.sender.user?.isMe == true ? .bold : .semibold)
                         .foregroundStyle(message.sender == .server ? .secondary : .primary)
+                    if case .direct(let recipients) = message.audience {
+                        PrivacyLabel(recipients: recipients)
+                    }
                     Text(message.time, style: .time)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -67,6 +71,23 @@ struct MessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Who can see a private message.
+struct PrivacyLabel: View {
+    var recipients: [User]
+
+    var body: some View {
+        Label(text, systemImage: "lock.fill")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    var text: String {
+        if recipients.allSatisfy(\.isMe) { return "Only you" }
+        let names = recipients.map { $0.isMe ? "you" : $0.name }
+        return "To " + names.formatted(.list(type: .and))
     }
 }
 

@@ -70,8 +70,27 @@ struct SenderTests {
     }
 }
 
+@MainActor
+struct AudienceTests {
+    let me = user(1, isMe: true)
+    let other = user(2)
+
+    @Test func saysWhoCanSeePrivateMessages() {
+        #expect(PrivacyLabel(recipients: [me]).text == "Only you")
+        #expect(PrivacyLabel(recipients: [other]).text == "To Frend")
+        #expect(PrivacyLabel(recipients: [me, other]).text == "To you and Frend")
+    }
+
+    @Test func peopleAreTheSameAfterTheyChange() {
+        let moved = User(session: 2, name: "Frend", channelId: 1)
+        #expect(Audience.direct(recipients: [other]).isSame(as: .direct(recipients: [moved])))
+        #expect(!Audience.direct(recipients: [other]).isSame(as: .direct(recipients: [me])))
+        #expect(!Audience.direct(recipients: [me]).isSame(as: .channel))
+    }
+}
+
 let frend = Sender.user(user: user(2))
 
-func message(_ text: String, from sender: Sender = frend) -> Message {
-    Message(time: .now, sender: sender, pieces: [.text(text: text)])
+func message(_ text: String, from sender: Sender = frend, to audience: Audience = .channel) -> Message {
+    Message(time: .now, sender: sender, audience: audience, pieces: [.text(text: text)])
 }

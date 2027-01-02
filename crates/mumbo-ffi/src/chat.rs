@@ -11,6 +11,7 @@ use crate::User;
 pub struct Message {
     pub time: SystemTime,
     pub sender: Sender,
+    pub audience: Audience,
     pub pieces: Vec<MessagePiece>,
 }
 
@@ -22,6 +23,15 @@ pub enum Sender {
     User { user: User },
     /// They left before we could read the message, so we don't know who they were.
     Unknown,
+}
+
+/// Who got a message. The server only sends us ones that are for us.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum Audience {
+    /// Everyone in a channel, usually the one we're in.
+    Channel,
+    /// Only these people, so it's private.
+    Direct { recipients: Vec<User> },
 }
 
 /// Part of a message. Each goes on its own line.
@@ -60,23 +70,31 @@ impl ChatLog {
         let users = state.users();
         let all = state.chat_messages();
         for message in &all[self.read..] {
-            let user = |session: &u32| match users.iter().find(|user| user.session == *session) {
-                Some(user) => Sender::User { user: user.clone().into() },
-                None => Sender::Unknown,
-            };
-            let (timestamp, sender, content) = match message {
-                TextMessage::ChatTextMessage(ChatTextMessage { timestamp, actor, content, .. }) => {
-                    (timestamp, actor.as_ref().map_or(Sender::Server, user), content)
+            let user = |session: &u32| users.iter().find(|user| user.session == *session).cloned().map(User::from);
+            let (timestamp, sender, audience, content) = match message {
+                TextMessage::ChatTextMessage(ChatTextMessage { timestamp, actor, session, content }) => {
+                    let sender = match actor {
+                        Some(actor) => user(actor).map_or(Sender::Unknown, |user| Sender::User { user }),
+                        None => Sender::Server,
+                    };
+                    let audience = if session.is_empty() {
+                        Audience::Channel
+                    } else {
+                        // The server lists everyone it was sent to, even people who'd already left
+                        // and never got it. We don't know them, so this leaves them out.
+                        Audience::Direct { recipients: session.iter().filter_map(user).collect() }
+                    };
+                    (timestamp, sender, audience, content)
                 }
                 TextMessage::ServerTextMessage(ServerTextMessage { timestamp, content }) => {
-                    (timestamp, Sender::Server, content)
+                    (timestamp, Sender::Server, Audience::Channel, content)
                 }
             };
             let pieces: Vec<_> = parse_message(content).into_iter().map(MessagePiece::from).collect();
             // Servers without a welcome message can send an empty one. Hide it, or chat would
             // start with a row that says "Server" and nothing else.
             if !pieces.is_empty() {
-                self.messages.push(Message { time: (*timestamp).into(), sender, pieces });
+                self.messages.push(Message { time: (*timestamp).into(), sender, audience, pieces });
             }
         }
         self.read = all.len();
@@ -103,9 +121,14 @@ mod tests {
     }
 
     fn says(state: &mut MumbleState, actor: Option<u32>, message: &str) {
+        says_to(state, actor, vec![], message);
+    }
+
+    fn says_to(state: &mut MumbleState, actor: Option<u32>, session: Vec<u32>, message: &str) {
         state
             .apply(ServerToClientMessage::TextMessage(raw::TextMessage {
                 actor,
+                session,
                 message: message.to_string(),
                 ..Default::default()
             }))
@@ -163,6 +186,20 @@ mod tests {
             .collect();
         let expected = [("Frend", false), ("Me", true), ("Unknown", false), ("Server", false)];
         assert_eq!(senders, expected.map(|(name, is_me)| (name.to_string(), is_me)));
+    }
+
+    #[test]
+    fn says_who_private_messages_are_to() {
+        let mut state = joined("");
+        let mut log = ChatLog::new(&state);
+        says(&mut state, Some(2), "to everyone");
+        says_to(&mut state, Some(2), vec![1, 9], "to me and someone who left");
+        log.update(&state);
+
+        let messages = log.messages_after(0);
+        assert_eq!(messages[0].audience, Audience::Channel);
+        let Audience::Direct { recipients } = &messages[1].audience else { panic!("should be private") };
+        assert!(matches!(&recipients[..], [to] if to.is_me), "{recipients:?}");
     }
 
     #[test]

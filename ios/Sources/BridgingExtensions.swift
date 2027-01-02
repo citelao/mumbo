@@ -58,3 +58,14 @@ extension Sender {
         }
     }
 }
+
+extension Audience {
+    /// Whether these are the same people, even if they've since moved or muted.
+    func isSame(as other: Audience) -> Bool {
+        switch (self, other) {
+        case (.direct(let recipients), .direct(let others)):
+            recipients.map(\.session) == others.map(\.session)
+        default: self == other
+        }
+    }
+}
