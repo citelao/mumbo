@@ -153,15 +153,10 @@ jobs:
       options: --privileged
     steps:
       - uses: actions/checkout@v4
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - uses: ./.github/actions/flatpak
         with:
           bundle: mumbo-${{ matrix.name }}.flatpak
-          manifest-path: packaging/flatpak/com.citelao.mumbo.yml
           arch: ${{ matrix.arch }}
-          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/**', 'Cargo.lock', 'package-lock.json') }}
-          build-debug-bundle: true
-          # The action can't set retention, so upload the bundles ourselves.
-          upload-artifact: false
 
       - uses: actions/upload-artifact@v4
         with:
