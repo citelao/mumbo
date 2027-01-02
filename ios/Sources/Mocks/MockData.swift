@@ -31,31 +31,33 @@ extension Message {
         let quietFrend = Sender.user(user: User.mocks[2])
 
         return [
-            Message(time: ago(42), sender: .server, audience: .channel, pieces: [
-                .text(text: "Welcome to Friday Game Night! Be nice.", link: nil)
+            Message(time: ago(42), sender: .server, audience: .channel, blocks: [
+                .text(spans: [TextSpan(text: "Welcome to Friday Game Night! Be nice.")])
             ]),
-            Message(time: ago(30), sender: frend, audience: .channel, pieces: [
-                .text(text: "anyone on tonight?", link: nil)
+            Message(time: ago(30), sender: frend, audience: .channel, blocks: [
+                .text(spans: [TextSpan(text: "anyone on tonight?")])
             ]),
-            Message(time: ago(29), sender: frend, audience: .channel, pieces: [
-                .text(text: "I have an hour, maybe two if I skip dinner, which I am strongly considering", link: nil)
+            Message(time: ago(29), sender: frend, audience: .channel, blocks: [
+                .text(spans: [TextSpan(text: "I have an hour, maybe two if I skip dinner, which I am strongly considering")])
             ]),
-            Message(time: ago(27), sender: me, audience: .channel, pieces: [
-                .text(text: "yes! give me ten minutes", link: nil)
+            Message(time: ago(27), sender: me, audience: .channel, blocks: [
+                .text(spans: [TextSpan(text: "yes! give me ten minutes")])
             ]),
-            Message(time: ago(12), sender: quietFrend, audience: .channel, pieces: [
-                .text(text: "my mic is broken so I'm just typing", link: nil),
+            Message(time: ago(12), sender: quietFrend, audience: .channel, blocks: [
+                .text(spans: [TextSpan(text: "my mic is broken so I'm just typing")]),
                 .image
             ]),
-            Message(time: ago(5), sender: .user(user: User.mocks[4]), audience: .direct(recipients: [User.mocks[0]]), pieces: [
-                .text(text: "psst, come to Team A", link: nil)
+            Message(time: ago(5), sender: .user(user: User.mocks[4]), audience: .direct(recipients: [User.mocks[0]]), blocks: [
+                .text(spans: [TextSpan(text: "psst, come to Team A")])
             ]),
-            Message(time: ago(4), sender: me, audience: .direct(recipients: [User.mocks[4], User.mocks[5]]), pieces: [
-                .text(text: "in a minute", link: nil)
+            Message(time: ago(4), sender: me, audience: .direct(recipients: [User.mocks[4], User.mocks[5]]), blocks: [
+                .text(spans: [TextSpan(text: "in a minute")])
             ]),
-            Message(time: ago(1), sender: frend, audience: .channel, pieces: [
-                .text(text: "new version is out: ", link: nil),
-                .text(text: "mumble.info", link: "https://www.mumble.info")
+            Message(time: ago(1), sender: frend, audience: .channel, blocks: [
+                .text(spans: [
+                    TextSpan(text: "new version is out: "),
+                    TextSpan(text: "mumble.info", link: "https://www.mumble.info")
+                ])
             ])
         ]
     }

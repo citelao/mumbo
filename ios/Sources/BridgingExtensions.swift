@@ -72,29 +72,13 @@ extension Audience {
     }
 }
 
-extension Message {
-    /// What to draw, from top to bottom.
-    enum Part {
-        case text(AttributedString)
-        case image
-    }
-
-    var parts: [Part] {
-        var parts: [Part] = []
-        for piece in pieces {
-            switch piece {
-            case .text(let text, let link):
-                var new = AttributedString(text)
-                new.link = link.flatMap { URL(string: $0) }
-                if case .text(let previous) = parts.last {
-                    parts[parts.count - 1] = .text(previous + new)
-                } else {
-                    parts.append(.text(new))
-                }
-            case .image:
-                parts.append(.image)
-            }
+extension AttributedString {
+    init(_ spans: [TextSpan]) {
+        self.init()
+        for span in spans {
+            var new = AttributedString(span.text)
+            new.link = span.link.flatMap { URL(string: $0) }
+            append(new)
         }
-        return parts
     }
 }

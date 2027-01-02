@@ -1,4 +1,4 @@
-//! Turns the HTML of a received message into pieces an app can draw itself,
+//! Turns the HTML of a received message into blocks an app can draw itself,
 //! without a web view.
 //!
 //! Anyone on the server can send us any HTML. We only read it: nothing here runs
@@ -8,18 +8,24 @@ use ego_tree::iter::Edge;
 use html5ever::local_name;
 use scraper::{Html, Node, node::Element};
 
+/// Part of a message. Blocks go below each other.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Piece {
-    Text {
-        text: String,
-        /// Always http, https or mailto.
-        link: Option<String>,
-    },
+pub enum Block {
+    /// One or more lines of text.
+    Text { spans: Vec<Span> },
     /// An image, which we can't show yet.
     Image,
 }
 
-pub fn parse_message(html: &str) -> Vec<Piece> {
+/// Some text that's all the same link, or not a link.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub text: String,
+    /// Always http, https or mailto.
+    pub link: Option<String>,
+}
+
+pub fn parse_message(html: &str) -> Vec<Block> {
     let html = Html::parse_document(html);
     let mut reader = Reader::default();
     // Visits each element twice, before and after its contents. It isn't
@@ -38,7 +44,7 @@ pub fn parse_message(html: &str) -> Vec<Piece> {
             }
         }
     }
-    reader.pieces
+    reader.blocks
 }
 
 /// Whether an element has one of these HTML tags. `local_name!` only knows real HTML
@@ -89,7 +95,7 @@ fn is_preformatted(element: &Element) -> bool {
 
 #[derive(Default)]
 struct Reader {
-    pieces: Vec<Piece>,
+    blocks: Vec<Block>,
     /// Where the link we're in goes.
     link: Option<String>,
     /// How many hidden elements we're in.
@@ -114,7 +120,7 @@ impl Reader {
             local_name!("br") => self.newlines += 1,
             local_name!("td") | local_name!("th") => self.space = true,
             local_name!("img") => {
-                self.pieces.push(Piece::Image);
+                self.blocks.push(Block::Image);
                 self.newlines = 0; // images get a line of their own anyway
                 self.space = false;
             }
@@ -161,9 +167,10 @@ impl Reader {
         let newlines = std::mem::take(&mut self.newlines);
         let space = std::mem::take(&mut self.space);
         // Nothing to separate at the start, or after an image.
-        if let Some(Piece::Text { link, .. }) = self.pieces.last() {
+        if let Some(Block::Text { spans }) = self.blocks.last() {
             // The gap before or after a link isn't part of it.
-            let link = if *link == self.link { link.clone() } else { None };
+            let in_link = spans.last().is_some_and(|last| last.link == self.link);
+            let link = if in_link { self.link.clone() } else { None };
             if newlines > 0 {
                 self.push(&"\n".repeat(newlines), link);
             } else if space {
@@ -173,16 +180,21 @@ impl Reader {
         self.push(new, self.link.clone());
     }
 
-    fn push(&mut self, new: &str, new_link: Option<String>) {
-        match self.pieces.last_mut() {
-            Some(Piece::Text { text, link }) if *link == new_link => text.push_str(new),
-            _ => self.pieces.push(Piece::Text { text: new.to_string(), link: new_link }),
+    fn push(&mut self, text: &str, link: Option<String>) {
+        if !matches!(self.blocks.last(), Some(Block::Text { .. })) {
+            self.blocks.push(Block::Text { spans: Vec::new() });
+        }
+        let Some(Block::Text { spans }) = self.blocks.last_mut() else { unreachable!() };
+        match spans.last_mut() {
+            Some(last) if last.link == link => last.text.push_str(text),
+            _ => spans.push(Span { text: text.to_string(), link }),
         }
     }
 }
 
-/// The same links as on desktop (`openChatLink`). Others could run something,
-/// or open another app.
+/// Only links to websites and email, like on desktop (`openChatLink`). Anyone can
+/// send us a link, and its text can say it goes somewhere else. Tapping one with
+/// another scheme could act in another app, e.g. run a shortcut or start a call.
 fn allowed_link(href: &str) -> Option<String> {
     let href = href.trim();
     let lowercase = href.to_ascii_lowercase();
@@ -196,12 +208,16 @@ fn allowed_link(href: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn text(text: &str) -> Piece {
-        Piece::Text { text: text.to_string(), link: None }
+    fn text(text: &str) -> Block {
+        Block::Text { spans: vec![plain(text)] }
     }
 
-    fn link(text: &str, url: &str) -> Piece {
-        Piece::Text { text: text.to_string(), link: Some(url.to_string()) }
+    fn plain(text: &str) -> Span {
+        Span { text: text.to_string(), link: None }
+    }
+
+    fn link(text: &str, url: &str) -> Span {
+        Span { text: text.to_string(), link: Some(url.to_string()) }
     }
 
     #[test]
@@ -240,12 +256,14 @@ mod tests {
     fn keeps_links_to_websites_and_email() {
         assert_eq!(
             parse_message(r#"see <a href="https://example.com/?a=1&amp;b=2">this <b>page</b></a> or <a href="MAILTO:a@example.com">ask</a>"#),
-            [
-                text("see "),
-                link("this page", "https://example.com/?a=1&b=2"),
-                text(" or "),
-                link("ask", "MAILTO:a@example.com"),
-            ]
+            [Block::Text {
+                spans: vec![
+                    plain("see "),
+                    link("this page", "https://example.com/?a=1&b=2"),
+                    plain(" or "),
+                    link("ask", "MAILTO:a@example.com"),
+                ]
+            }]
         );
     }
 
@@ -264,9 +282,9 @@ mod tests {
     #[test]
     fn says_where_images_were() {
         for html in [r#"a<img src="data:image/png;base64,AAAA" />b"#, r#"a <img src="https://example.com/a.png"> b"#] {
-            assert_eq!(parse_message(html), [text("a"), Piece::Image, text("b")], "{html}");
+            assert_eq!(parse_message(html), [text("a"), Block::Image, text("b")], "{html}");
         }
-        assert_eq!(parse_message("<img>"), [Piece::Image]);
+        assert_eq!(parse_message("<img>"), [Block::Image]);
     }
 
     #[test]

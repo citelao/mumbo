@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use mumble_messages::received::{Piece, parse_message};
+use mumble_messages::received::{Block, Span, parse_message};
 use mumbo_sdk::state::{ChatTextMessage, MumbleState, ServerTextMessage, TextMessage};
 
 use crate::User;
@@ -12,7 +12,8 @@ pub struct Message {
     pub time: SystemTime,
     pub sender: Sender,
     pub audience: Audience,
-    pub pieces: Vec<MessagePiece>,
+    /// What to draw, from top to bottom.
+    pub blocks: Vec<MessageBlock>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
@@ -34,25 +35,35 @@ pub enum Audience {
     Direct { recipients: Vec<User> },
 }
 
-/// Part of a message. Text and links follow on from each other; images go on
-/// their own lines.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
-pub enum MessagePiece {
-    Text {
-        text: String,
-        /// Always http, https or mailto.
-        link: Option<String>,
-    },
+pub enum MessageBlock {
+    /// One or more lines of text.
+    Text { spans: Vec<TextSpan> },
     /// An image, which we can't show yet.
     Image,
 }
 
-impl From<Piece> for MessagePiece {
-    fn from(piece: Piece) -> Self {
-        match piece {
-            Piece::Text { text, link } => Self::Text { text, link },
-            Piece::Image => Self::Image,
+/// Some text that's all the same link, or not a link.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TextSpan {
+    pub text: String,
+    /// Always http, https or mailto.
+    #[uniffi(default = None)]
+    pub link: Option<String>,
+}
+
+impl From<Block> for MessageBlock {
+    fn from(block: Block) -> Self {
+        match block {
+            Block::Text { spans } => Self::Text { spans: spans.into_iter().map(TextSpan::from).collect() },
+            Block::Image => Self::Image,
         }
+    }
+}
+
+impl From<Span> for TextSpan {
+    fn from(Span { text, link }: Span) -> Self {
+        Self { text, link }
     }
 }
 
@@ -95,11 +106,11 @@ impl ChatLog {
                     (timestamp, Sender::Server, Audience::Channel, content)
                 }
             };
-            let pieces: Vec<_> = parse_message(content).into_iter().map(MessagePiece::from).collect();
+            let blocks: Vec<_> = parse_message(content).into_iter().map(MessageBlock::from).collect();
             // Servers without a welcome message can send an empty one. Hide it, or chat would
             // start with a row that says "Server" and nothing else.
-            if !pieces.is_empty() {
-                self.messages.push(Message { time: (*timestamp).into(), sender, audience, pieces });
+            if !blocks.is_empty() {
+                self.messages.push(Message { time: (*timestamp).into(), sender, audience, blocks });
             }
         }
         self.read = all.len();
@@ -114,6 +125,10 @@ impl ChatLog {
 mod tests {
     use super::*;
     use mumbo_sdk::{ServerToClientMessage, raw};
+
+    fn text(text: &str) -> MessageBlock {
+        MessageBlock::Text { spans: vec![TextSpan { text: text.to_string(), link: None }] }
+    }
 
     fn joins(state: &mut MumbleState, session: u32, name: &str) {
         state
@@ -167,7 +182,7 @@ mod tests {
         let messages = ChatLog::new(&joined("<b>Welcome!</b>")).messages_after(0);
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].sender, Sender::Server);
-        assert_eq!(messages[0].pieces, [MessagePiece::Text { text: "Welcome!".to_string(), link: None }]);
+        assert_eq!(messages[0].blocks, [text("Welcome!")]);
 
         assert_eq!(ChatLog::new(&joined("")).messages_after(0), []);
     }

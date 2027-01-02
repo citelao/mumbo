@@ -89,26 +89,18 @@ struct AudienceTests {
     }
 }
 
-struct MessageTests {
-    @Test func joinsTextAndLinksBetweenImages() throws {
-        var message = message("see ")
-        message.pieces += [
-            .text(text: "this", link: "https://example.com/?a=1"), .image, .text(text: "after", link: nil)
-        ]
-        let parts = message.parts
-        try #require(parts.count == 3)
-        guard case .text(let text) = parts[0], case .image = parts[1], case .text(let after) = parts[2] else {
-            Issue.record("wrong parts: \(parts)")
-            return
-        }
+struct TextSpanTests {
+    @Test func linksOnlyTheirOwnText() {
+        let text = AttributedString([
+            TextSpan(text: "see "), TextSpan(text: "this", link: "https://example.com/?a=1")
+        ])
         #expect(String(text.characters) == "see this")
         #expect(text.runs.map(\.link) == [nil, URL(string: "https://example.com/?a=1")])
-        #expect(String(after.characters) == "after")
     }
 }
 
 let frend = Sender.user(user: user(2))
 
 func message(_ text: String, from sender: Sender = frend, to audience: Audience = .channel) -> Message {
-    Message(time: .now, sender: sender, audience: audience, pieces: [.text(text: text, link: nil)])
+    Message(time: .now, sender: sender, audience: audience, blocks: [.text(spans: [TextSpan(text: text)])])
 }

@@ -59,10 +59,10 @@ struct MessageRow: View {
                 .padding(.top, 12)
             }
 
-            ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
-                switch part {
-                case .text(let text):
-                    Text(text)
+            ForEach(Array(message.blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .text(let spans):
+                    Text(AttributedString(spans))
                         .foregroundStyle(message.sender == .server ? .secondary : .primary)
                         .textSelection(.enabled)
                 case .image:
